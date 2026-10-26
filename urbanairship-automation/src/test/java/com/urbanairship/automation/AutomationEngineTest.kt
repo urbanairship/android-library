@@ -1,5 +1,6 @@
 package com.urbanairship.automation
 
+import android.database.sqlite.SQLiteDiskIOException
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.urbanairship.TestClock
 import com.urbanairship.TestTaskSleeper
@@ -304,6 +305,32 @@ public class AutomationEngineTest {
         }
 
         assertNull(engine.getSchedule(schedule.identifier))
+    }
+
+    @Test
+    public fun testStartRestoresWhenMigrationFails(): TestResult = runTest {
+        coEvery { automationStoreMigrator.migrateData() } throws SQLiteDiskIOException("disk I/O error")
+        coEvery { store.getSchedule(eq("test")) } returns null
+
+        engine.start()
+        advanceUntilIdle()
+
+        // Public calls wait for the restore, so this returning shows the engine reached RESTORED.
+        assertNull(engine.getSchedule(schedule.identifier))
+        coVerify { triggerProcessor.restoreSchedules(listOf(scheduleData)) }
+    }
+
+    @Test
+    public fun testStartRestoresWhenStoreFails(): TestResult = runTest {
+        coEvery { store.getSchedules() } throws SQLiteDiskIOException("disk I/O error")
+        coEvery { store.getSchedule(eq("test")) } returns null
+
+        engine.start()
+        advanceUntilIdle()
+
+        assertNull(engine.getSchedule(schedule.identifier))
+        coVerify(exactly = 0) { triggerProcessor.restoreSchedules(any()) }
+        coVerify { triggerProcessor.getTriggerResults() }
     }
 
     @Test

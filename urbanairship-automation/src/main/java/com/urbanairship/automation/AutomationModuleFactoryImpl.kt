@@ -26,6 +26,7 @@ import com.urbanairship.automation.engine.AutomationExecutor
 import com.urbanairship.automation.engine.AutomationPreparer
 import com.urbanairship.automation.engine.AutomationStore
 import com.urbanairship.automation.engine.EventsHistory
+import com.urbanairship.automation.engine.RecoveringAutomationStore
 import com.urbanairship.automation.engine.SerialAccessAutomationStore
 import com.urbanairship.automation.engine.triggerprocessor.AutomationTriggerProcessor
 import com.urbanairship.automation.limits.AutomationLedger
@@ -35,8 +36,8 @@ import com.urbanairship.automation.limits.LedgerStore
 import com.urbanairship.automation.remotedata.AutomationRemoteDataAccess
 import com.urbanairship.automation.remotedata.AutomationRemoteDataSubscriber
 import com.urbanairship.automation.remotedata.AutomationSourceInfoStore
-import com.urbanairship.automation.storage.AutomationDatabase
 import com.urbanairship.automation.storage.AutomationStoreMigrator
+import com.urbanairship.automation.storage.FileLegacyDatabaseSource
 import com.urbanairship.automation.utils.NetworkMonitor
 import com.urbanairship.automation.utils.ScheduleConditionsChangedNotifier
 import com.urbanairship.cache.AirshipCache
@@ -113,7 +114,7 @@ public class AutomationModuleFactoryImpl : AutomationModuleFactory {
         val ledger = AutomationLedger(ledgerStore)
         val limitEvaluator = LedgerLimitEvaluator(ledgerStore)
         val automationStore = SerialAccessAutomationStore(
-            AutomationStore.createDatabase(context, runtimeConfig)
+            RecoveringAutomationStore { AutomationStore.createDatabase(context, runtimeConfig) }
         )
         val analyticsFactory = InAppMessageAnalyticsFactory(
             eventRecorder = eventRecorder,
@@ -188,7 +189,7 @@ public class AutomationModuleFactoryImpl : AutomationModuleFactory {
                 activityMonitor = activityMonitor,
                 executionWindowProcessor = ExecutionWindowProcessor(context)),
             automationStoreMigrator = AutomationStoreMigrator(
-                legacyDatabase = AutomationDatabase.createDatabase(context, runtimeConfig),
+                legacySource = FileLegacyDatabaseSource(context, runtimeConfig),
                 store = automationStore,
                 ledgerStore = ledgerStore,
                 dataStore = dataStore

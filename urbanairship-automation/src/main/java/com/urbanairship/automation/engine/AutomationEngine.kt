@@ -21,6 +21,7 @@ import com.urbanairship.iam.InAppMessage
 import com.urbanairship.util.Clock
 import com.urbanairship.util.TaskSleeper
 import com.urbanairship.util.minus
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -128,8 +129,9 @@ internal class AutomationEngine(
         restoreState.value = ScheduleRestoreState.IN_PROGRESS
 
         scope.launch {
-            automationStoreMigrator.migrateData()
-            restoreSchedules()
+            tolerateFailure("migrate stored automations") { automationStoreMigrator.migrateData() }
+            tolerateFailure("restore schedules") { restoreSchedules() }
+            // Every public call waits for RESTORED, so it must be reached even when storage fails.
             restoreState.value = ScheduleRestoreState.RESTORED
 
             if (!isActive) { return@launch }
@@ -197,6 +199,16 @@ internal class AutomationEngine(
         job.join()
         preprocessingDelayJobs.remove(job)
         return@withContext job.isCompleted
+    }
+
+    private suspend fun tolerateFailure(description: String, block: suspend () -> Unit) {
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            UALog.e(e) { "Failed to $description" }
+        }
     }
 
     private suspend fun waitForScheduleRestore() {

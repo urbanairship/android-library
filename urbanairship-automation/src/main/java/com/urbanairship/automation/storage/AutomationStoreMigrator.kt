@@ -26,10 +26,11 @@ import com.urbanairship.util.Clock
 import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration.Companion.milliseconds
 
 internal class AutomationStoreMigrator(
-    private val legacyDatabase: AutomationDatabase,
+    private val legacySource: LegacyDatabaseSource,
     private val store: AutomationStoreInterface,
     private val ledgerStore: LedgerStoreInterface,
     private val dataStore: PreferenceStore,
@@ -48,29 +49,44 @@ internal class AutomationStoreMigrator(
      * schedules this pass just moved.
      */
     private suspend fun migrateLegacyStore() {
-        val legacyDao = legacyDatabase.scheduleDao
+        try {
+            val legacyDao = legacySource.open()?.scheduleDao ?: return
 
-        val oldSchedules = legacyDao.getSchedules()
-        if (oldSchedules.isEmpty()) return
+            val oldSchedules = legacyDao.getSchedules()
+            if (oldSchedules.isNotEmpty()) {
+                val converted = convert(oldSchedules)
+                if (converted.isNotEmpty()) {
+                    val byId = converted.associateBy { it.scheduleData.schedule.identifier }
+                    val ids = byId.keys.toList()
 
-        val converted = convert(oldSchedules)
-        if (converted.isNotEmpty()) {
-            val byId = converted.associateBy { it.scheduleData.schedule.identifier }
-            val ids = byId.keys.toList()
+                    // Schedules already present in the new store indicate a prior
+                    // migration whose legacy cleanup failed. Overwriting them would
+                    // clobber whatever state they have since accumulated, so only the
+                    // missing ones are taken from the legacy store.
+                    val migratedIds = mutableSetOf<String>()
+                    val upserted = store.upsertSchedules(ids) { id, existing ->
+                        existing ?: requireNotNull(byId[id]).scheduleData.also { migratedIds.add(id) }
+                    }
+                    // The store swallows failures and returns nothing; deleting the
+                    // legacy rows after that would lose them.
+                    check(upserted.size == ids.size) { "Schedules were not written to the current store" }
 
-            // Schedules already present in the new store indicate a prior
-            // migration whose legacy cleanup failed. Re-running the upsert
-            // would clobber whatever state they have since accumulated.
-            val shouldMigrate = store.getSchedules(ids).isEmpty()
-
-            if (shouldMigrate) {
-                store.upsertSchedules(ids) { id, _ ->
-                    requireNotNull(byId[id]).scheduleData
+                    val triggers = converted
+                        .filter { it.scheduleData.schedule.identifier in migratedIds }
+                        .flatMap { it.triggerData }
+                    if (triggers.isNotEmpty()) {
+                        store.upsertTriggers(triggers)
+                    }
                 }
-                store.upsertTriggers(converted.flatMap { it.triggerData })
+                legacyDao.deleteSchedules(oldSchedules)
             }
+            legacySource.delete()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Legacy rows stay in place so the next launch retries.
+            UALog.e(e) { "Failed to migrate legacy automation schedules" }
         }
-        legacyDao.deleteSchedules(oldSchedules)
     }
 
     /**

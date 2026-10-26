@@ -1,5 +1,6 @@
 package com.urbanairship.automation.storage
 
+import android.database.sqlite.SQLiteDiskIOException
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.urbanairship.TestClock
@@ -14,6 +15,7 @@ import com.urbanairship.automation.EventAutomationTriggerType
 import com.urbanairship.automation.engine.AutomationScheduleData
 import com.urbanairship.automation.engine.AutomationScheduleState
 import com.urbanairship.automation.engine.AutomationStore
+import com.urbanairship.automation.engine.AutomationStoreInterface
 import com.urbanairship.automation.engine.PreparedScheduleInfo
 import com.urbanairship.automation.engine.TriggeringInfo
 import com.urbanairship.automation.engine.triggerprocessor.TriggerExecutionType
@@ -50,7 +52,8 @@ public class AutomationStoreMigratorTest {
     private val ledger = TestLedgerStore()
     private val clock = TestClock()
     private val preferenceStore = PreferenceStore.inMemoryStore(ApplicationProvider.getApplicationContext())
-    private val migrator = AutomationStoreMigrator(legacyDb, automationStore, ledger, preferenceStore, clock)
+    private val legacySource = TestLegacySource(legacyDb)
+    private val migrator = AutomationStoreMigrator(legacySource, automationStore, ledger, preferenceStore, clock)
 
     private val predicate = JsonPredicate.newBuilder().addMatcher(
         JsonMatcher.newBuilder()
@@ -584,6 +587,96 @@ public class AutomationStoreMigratorTest {
     }
 
     @Test
+    public fun testMissingLegacyDatabaseIsSkipped(): TestResult = runTest {
+        legacySource.database = null
+
+        migrator.migrateData()
+
+        assertEquals(0, legacySource.deleteCount)
+        // The current-store backfill still runs.
+        assertEquals(true, preferenceStore.get(AutomationStoreMigrator.LEDGER_BACKFILL_COMPLETED_KEY))
+    }
+
+    @Test
+    public fun testLegacyDatabaseDeletedAfterMigration(): TestResult = runTest {
+        legacyDb.scheduleDao.insert(makeLegacySchedule("legacy-1", count = 0))
+
+        migrator.migrateData()
+
+        assertEquals(1, legacySource.deleteCount)
+        assertTrue(legacyDb.scheduleDao.getSchedules().isEmpty())
+    }
+
+    @Test
+    public fun testEmptyLegacyDatabaseIsDeleted(): TestResult = runTest {
+        migrator.migrateData()
+
+        assertEquals(1, legacySource.deleteCount)
+    }
+
+    @Test
+    public fun testLegacyOpenFailureDoesNotThrow(): TestResult = runTest {
+        legacySource.openError = SQLiteDiskIOException("disk I/O error")
+
+        migrator.migrateData()
+
+        assertEquals(0, legacySource.deleteCount)
+        // The backfill after the legacy pass still runs.
+        assertEquals(true, preferenceStore.get(AutomationStoreMigrator.LEDGER_BACKFILL_COMPLETED_KEY))
+    }
+
+    @Test
+    public fun testLegacyRowsKeptWhenStoreWriteFails(): TestResult = runTest {
+        legacyDb.scheduleDao.insert(makeLegacySchedule("legacy-1", count = 0))
+        // Like RecoveringAutomationStore, a failed write returns nothing instead of throwing.
+        val failingStore = object : AutomationStoreInterface by automationStore {
+            override suspend fun upsertSchedules(
+                ids: List<String>,
+                closure: (String, AutomationScheduleData?) -> AutomationScheduleData
+            ): List<AutomationScheduleData> = emptyList()
+        }
+        val failingMigrator = AutomationStoreMigrator(legacySource, failingStore, ledger, preferenceStore, clock)
+
+        failingMigrator.migrateData()
+
+        assertEquals(0, legacySource.deleteCount)
+        assertEquals(1, legacyDb.scheduleDao.getSchedules().size)
+
+        // The next launch migrates normally.
+        migrator.migrateData()
+
+        assertEquals(1, legacySource.deleteCount)
+        assertTrue(legacyDb.scheduleDao.getSchedules().isEmpty())
+        assertEquals("legacy-1", requireNotNull(automationStore.getSchedule("legacy-1")).schedule.identifier)
+    }
+
+    @Test
+    public fun testMigrationKeepsStateOfSchedulesAlreadyInStore(): TestResult = runTest {
+        automationStore.upsertSchedules(listOf("legacy-1")) { id, _ -> scheduleData(id, 7) }
+        legacyDb.scheduleDao.insert(makeLegacySchedule("legacy-1", count = 5))
+
+        migrator.migrateData()
+
+        assertEquals(7, requireNotNull(automationStore.getSchedule("legacy-1")).executionCount)
+        assertEquals(1, legacySource.deleteCount)
+    }
+
+    @Test
+    public fun testMigrationKeepsExistingStateWhenReadIsSwallowed(): TestResult = runTest {
+        automationStore.upsertSchedules(listOf("legacy-1")) { id, _ -> scheduleData(id, 7) }
+        legacyDb.scheduleDao.insert(makeLegacySchedule("legacy-1", count = 5))
+        // Like RecoveringAutomationStore, a failed read returns nothing instead of throwing.
+        val blindStore = object : AutomationStoreInterface by automationStore {
+            override suspend fun getSchedules(ids: List<String>): List<AutomationScheduleData> = emptyList()
+        }
+        val blindMigrator = AutomationStoreMigrator(legacySource, blindStore, ledger, preferenceStore, clock)
+
+        blindMigrator.migrateData()
+
+        assertEquals(7, requireNotNull(automationStore.getSchedule("legacy-1")).executionCount)
+    }
+
+    @Test
     public fun testBackfillLedgerEvents() {
         val timestamp = Instant.ofEpochMilli(1000)
         val schedules = listOf(
@@ -836,6 +929,20 @@ public class AutomationStoreMigratorTest {
                 }
             )
         )
+    }
+
+    private class TestLegacySource(var database: AutomationDatabase?) : LegacyDatabaseSource {
+        var openError: Exception? = null
+        var deleteCount = 0
+
+        override fun open(): AutomationDatabase? {
+            openError?.let { throw it }
+            return database
+        }
+
+        override fun delete() {
+            deleteCount++
+        }
     }
 
     private class TestLedgerStore : LedgerStoreInterface {

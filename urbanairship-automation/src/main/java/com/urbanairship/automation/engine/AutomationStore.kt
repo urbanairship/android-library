@@ -3,6 +3,7 @@
 package com.urbanairship.automation.engine
 
 import android.content.Context
+import android.database.SQLException
 import androidx.annotation.RestrictTo
 import androidx.core.content.ContextCompat
 import androidx.room.Dao
@@ -21,10 +22,12 @@ import androidx.room.Update
 import androidx.room.Upsert
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import com.urbanairship.UALog
 import com.urbanairship.automation.AutomationSchedule
 import com.urbanairship.automation.engine.triggerprocessor.TriggerData
 import com.urbanairship.config.AirshipRuntimeConfig
+import com.urbanairship.db.RetryingSQLiteOpenHelper
 import com.urbanairship.db.SuspendingBatchedQueryHelper.collectBatched
 import com.urbanairship.db.SuspendingBatchedQueryHelper.runBatched
 import com.urbanairship.json.JsonException
@@ -36,6 +39,7 @@ import java.time.Instant
 import org.jetbrains.annotations.VisibleForTesting
 import java.io.File
 import java.util.UUID
+import kotlin.coroutines.cancellation.CancellationException
 
 internal interface AutomationStoreInterface: ScheduleStoreInterface, TriggerStoreInterface
 
@@ -101,6 +105,97 @@ internal class SerialAccessAutomationStore(private val store: AutomationStoreInt
     override suspend fun deleteTriggers(scheduleIDs: List<String>) = queue.run { store.deleteTriggers(scheduleIDs) }
 
     override suspend fun deleteTriggers(scheduleID: String, triggerIDs: Set<String>) = queue.run { store.deleteTriggers(scheduleID, triggerIDs) }
+}
+
+/**
+ * Keeps storage failures from reaching callers: reads return empty, writes are logged, and the
+ * underlying store is recreated so a corrupted or closed connection does not fail every later call.
+ *
+ * Callers that must know a write failed check the returned data, which is empty on failure.
+ * Not thread safe; wrap in [SerialAccessAutomationStore].
+ *
+ * @param create Builds a fresh store; called once up front and again after each storage failure.
+ */
+internal class RecoveringAutomationStore(
+    private val create: () -> AutomationStoreInterface
+) : AutomationStoreInterface {
+
+    private var store = create()
+
+    override suspend fun getSchedules(): List<AutomationScheduleData> =
+        guard("getSchedules", emptyList()) { it.getSchedules() }
+
+    override suspend fun getSchedules(group: String): List<AutomationScheduleData> =
+        guard("getSchedules", emptyList()) { it.getSchedules(group) }
+
+    override suspend fun getSchedules(ids: List<String>): List<AutomationScheduleData> =
+        guard("getSchedules", emptyList()) { it.getSchedules(ids) }
+
+    override suspend fun updateSchedule(
+        id: String, closure: (AutomationScheduleData) -> AutomationScheduleData
+    ): AutomationScheduleData? = guard("updateSchedule", null) { it.updateSchedule(id, closure) }
+
+    override suspend fun upsertSchedules(
+        ids: List<String>, closure: (String, AutomationScheduleData?) -> AutomationScheduleData
+    ): List<AutomationScheduleData> = guard("upsertSchedules", emptyList()) { it.upsertSchedules(ids, closure) }
+
+    override suspend fun deleteSchedules(ids: List<String>) =
+        guard("deleteSchedules", Unit) { it.deleteSchedules(ids) }
+
+    override suspend fun deleteSchedules(group: String) =
+        guard("deleteSchedules", Unit) { it.deleteSchedules(group) }
+
+    override suspend fun getSchedule(id: String): AutomationScheduleData? =
+        guard("getSchedule", null) { it.getSchedule(id) }
+
+    override suspend fun getTrigger(scheduleID: String, triggerID: String): TriggerData? =
+        guard("getTrigger", null) { it.getTrigger(scheduleID, triggerID) }
+
+    override suspend fun upsertTriggers(triggers: List<TriggerData>) =
+        guard("upsertTriggers", Unit) { it.upsertTriggers(triggers) }
+
+    override suspend fun deleteTriggersExcluding(scheduleIDs: List<String>) =
+        guard("deleteTriggersExcluding", Unit) { it.deleteTriggersExcluding(scheduleIDs) }
+
+    override suspend fun deleteTriggers(scheduleIDs: List<String>) =
+        guard("deleteTriggers", Unit) { it.deleteTriggers(scheduleIDs) }
+
+    override suspend fun deleteTriggers(scheduleID: String, triggerIDs: Set<String>) =
+        guard("deleteTriggers", Unit) { it.deleteTriggers(scheduleID, triggerIDs) }
+
+    private suspend fun <T> guard(
+        operation: String,
+        fallback: T,
+        block: suspend (AutomationStoreInterface) -> T
+    ): T {
+        return try {
+            block(store)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!e.isStorageFailure()) throw e
+            UALog.e(e) { "Automation store $operation failed" }
+            rebuild()
+            fallback
+        }
+    }
+
+    private fun rebuild() {
+        try {
+            (store as? RoomDatabase)?.close()
+        } catch (e: Exception) {
+            UALog.w(e) { "Failed to close automation store" }
+        }
+        store = create()
+    }
+
+    /**
+     * True for SQLite errors, including the plain [RuntimeException] that
+     * [RetryingSQLiteOpenHelper] throws once its retries run out, which only carries the
+     * SQLite error as its cause. Covers androidx's `SQLiteException`, an alias of [SQLException].
+     */
+    private fun Throwable.isStorageFailure(): Boolean =
+        generateSequence(this) { it.cause }.any { it is SQLException }
 }
 
 /** @hide */
@@ -173,6 +268,7 @@ internal abstract class AutomationStore : RoomDatabase(), AutomationStoreInterfa
             val name = config.configOptions.appKey + "_automation_store"
             val path = File(ContextCompat.getNoBackupFilesDir(context), name).absolutePath
             return databaseBuilder(context, AutomationStore::class.java, path)
+                .openHelperFactory(RetryingSQLiteOpenHelper.Factory(FrameworkSQLiteOpenHelperFactory(), false))
                 .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .fallbackToDestructiveMigrationOnDowngrade(true)
                 .build()

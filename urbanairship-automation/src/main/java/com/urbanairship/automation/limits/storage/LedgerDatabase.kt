@@ -10,7 +10,9 @@ import androidx.room.Room
 import androidx.room.Room.databaseBuilder
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
+import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import com.urbanairship.config.AirshipRuntimeConfig
+import com.urbanairship.db.RetryingSQLiteOpenHelper
 import com.urbanairship.json.JsonTypeConverters
 import java.io.File
 
@@ -31,6 +33,7 @@ internal abstract class LedgerDatabase : RoomDatabase() {
                 LedgerDatabase::class.java,
                 path
             )
+                .openHelperFactory(RetryingSQLiteOpenHelper.Factory(FrameworkSQLiteOpenHelperFactory(), false))
                 .fallbackToDestructiveMigrationOnDowngrade(true)
                 .fallbackToDestructiveMigration(true)
                 .build()
