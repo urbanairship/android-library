@@ -18,6 +18,7 @@ import com.urbanairship.automation.engine.AutomationStore
 import com.urbanairship.automation.engine.AutomationStoreInterface
 import com.urbanairship.automation.engine.PreparedScheduleInfo
 import com.urbanairship.automation.engine.TriggeringInfo
+import com.urbanairship.automation.engine.triggerprocessor.TriggerData
 import com.urbanairship.automation.engine.triggerprocessor.TriggerExecutionType
 import com.urbanairship.automation.limits.LedgerEvent
 import com.urbanairship.automation.limits.LedgerExecutionResult
@@ -648,6 +649,31 @@ public class AutomationStoreMigratorTest {
         assertEquals(1, legacySource.deleteCount)
         assertTrue(legacyDb.scheduleDao.getSchedules().isEmpty())
         assertEquals("legacy-1", requireNotNull(automationStore.getSchedule("legacy-1")).schedule.identifier)
+    }
+
+    @Test
+    public fun testLegacyRowsKeptWhenTriggerWriteFails(): TestResult = runTest {
+        legacyDb.scheduleDao.insert(makeLegacySchedule("legacy-1", count = 0))
+        // A failed trigger write returns normally instead of throwing.
+        val failingStore = object : AutomationStoreInterface by automationStore {
+            override suspend fun upsertTriggers(triggers: List<TriggerData>) {}
+        }
+        val failingMigrator = AutomationStoreMigrator(legacySource, failingStore, ledger, preferenceStore, clock)
+
+        failingMigrator.migrateData()
+
+        assertEquals(0, legacySource.deleteCount)
+        assertEquals(1, legacyDb.scheduleDao.getSchedules().size)
+
+        // The schedule is already migrated, but the retry still adds its trigger.
+        migrator.migrateData()
+
+        val triggerId = AutomationTrigger.generateStableId(
+            EventAutomationTriggerType.APP_INIT.value, 100.0, null, TriggerExecutionType.EXECUTION
+        )
+        assertEquals(40.0, requireNotNull(automationStore.getTrigger("legacy-1", triggerId)).count, 0.0)
+        assertEquals(1, legacySource.deleteCount)
+        assertTrue(legacyDb.scheduleDao.getSchedules().isEmpty())
     }
 
     @Test

@@ -63,19 +63,24 @@ internal class AutomationStoreMigrator(
                     // migration whose legacy cleanup failed. Overwriting them would
                     // clobber whatever state they have since accumulated, so only the
                     // missing ones are taken from the legacy store.
-                    val migratedIds = mutableSetOf<String>()
                     val upserted = store.upsertSchedules(ids) { id, existing ->
-                        existing ?: requireNotNull(byId[id]).scheduleData.also { migratedIds.add(id) }
+                        existing ?: requireNotNull(byId[id]).scheduleData
                     }
                     // The store swallows failures and returns nothing; deleting the
                     // legacy rows after that would lose them.
                     check(upserted.size == ids.size) { "Schedules were not written to the current store" }
 
-                    val triggers = converted
-                        .filter { it.scheduleData.schedule.identifier in migratedIds }
+                    // Triggers are written separately, so a retry after a failed write
+                    // finds its schedules present and must still add the missing ones.
+                    val missingTriggers = converted
                         .flatMap { it.triggerData }
-                    if (triggers.isNotEmpty()) {
-                        store.upsertTriggers(triggers)
+                        .filter { store.getTrigger(it.scheduleId, it.triggerId) == null }
+                    if (missingTriggers.isNotEmpty()) {
+                        store.upsertTriggers(missingTriggers)
+                        // Same swallowed-failure rule as the schedules above.
+                        check(missingTriggers.all { store.getTrigger(it.scheduleId, it.triggerId) != null }) {
+                            "Triggers were not written to the current store"
+                        }
                     }
                 }
                 legacyDao.deleteSchedules(oldSchedules)
