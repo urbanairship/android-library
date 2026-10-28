@@ -54,6 +54,7 @@ import junit.framework.TestCase.assertFalse
 import junit.framework.TestCase.assertNotNull
 import junit.framework.TestCase.assertNull
 import junit.framework.TestCase.assertTrue
+import junit.framework.TestCase.fail
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -657,6 +658,33 @@ public class AutomationEngineTest {
             ),
             ledger.recorded
         )
+    }
+
+    @Test
+    public fun testReconcileLedgerSkippedWhenStoreFails(): TestResult = runTest {
+        coEvery { store.getSchedules() } throws SQLiteDiskIOException("disk I/O error")
+
+        engine.start()
+        advanceUntilIdle()
+
+        // An empty live set would make the ledger delete every event.
+        try {
+            engine.reconcileLedger()
+            fail("Expected SQLiteDiskIOException")
+        } catch (e: SQLiteDiskIOException) {
+            // expected
+        }
+        assertTrue(ledger.recorded.isEmpty())
+    }
+
+    @Test
+    public fun testGetSchedulesReturnsEmptyWhenStoreFails(): TestResult = runTest {
+        coEvery { store.getSchedules() } throws SQLiteDiskIOException("disk I/O error")
+
+        engine.start()
+        advanceUntilIdle()
+
+        assertTrue(engine.getSchedules().isEmpty())
     }
 
     @Test

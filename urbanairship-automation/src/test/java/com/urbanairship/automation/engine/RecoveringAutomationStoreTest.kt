@@ -36,17 +36,32 @@ public class RecoveringAutomationStoreTest {
 
     @Test
     public fun testReadsReturnEmptyOnStorageFailure(): TestResult = runTest {
-        coEvery { firstStore.getSchedules() } throws SQLiteDatabaseCorruptException("malformed")
         coEvery { firstStore.getSchedules(any<List<String>>()) } throws SQLiteDiskIOException("disk I/O error")
         coEvery { firstStore.getSchedules(any<String>()) } throws SQLiteDiskIOException("disk I/O error")
         coEvery { firstStore.getSchedule(any()) } throws SQLiteDiskIOException("disk I/O error")
         coEvery { firstStore.getTrigger(any(), any()) } throws SQLiteDiskIOException("disk I/O error")
 
-        assertTrue(failingStore.getSchedules().isEmpty())
         assertTrue(failingStore.getSchedules(listOf("id")).isEmpty())
         assertTrue(failingStore.getSchedules("group").isEmpty())
         assertNull(failingStore.getSchedule("id"))
         assertNull(failingStore.getTrigger("id", "trigger"))
+    }
+
+    @Test
+    public fun testFullListReadRethrowsAfterRebuilding(): TestResult = runTest {
+        // An empty list here would read as "no schedules" and make callers delete valid data.
+        coEvery { firstStore.getSchedules() } throws SQLiteDatabaseCorruptException("malformed")
+
+        try {
+            store.getSchedules()
+            fail("Expected SQLiteDatabaseCorruptException")
+        } catch (e: SQLiteDatabaseCorruptException) {
+            assertEquals("malformed", e.message)
+        }
+
+        // Recovered for the next call, which reaches the new instance.
+        assertEquals(2, stores.size)
+        assertTrue(store.getSchedules().isEmpty())
     }
 
     @Test
@@ -65,17 +80,17 @@ public class RecoveringAutomationStoreTest {
     @Test
     public fun testRetryExhaustionIsTreatedAsStorageFailure(): TestResult = runTest {
         // RetryingSQLiteOpenHelper throws a plain RuntimeException carrying the SQLite error.
-        coEvery { firstStore.getSchedules() } throws RuntimeException(SQLiteDiskIOException("disk I/O error"))
+        coEvery { firstStore.getSchedule(any()) } throws RuntimeException(SQLiteDiskIOException("disk I/O error"))
 
-        assertTrue(store.getSchedules().isEmpty())
+        assertNull(store.getSchedule("id"))
         assertEquals(2, stores.size)
     }
 
     @Test
     public fun testClosedConnectionIsTreatedAsStorageFailure(): TestResult = runTest {
-        coEvery { firstStore.getSchedules() } throws SQLException("connection is closed")
+        coEvery { firstStore.getSchedule(any()) } throws SQLException("connection is closed")
 
-        assertTrue(store.getSchedules().isEmpty())
+        assertNull(store.getSchedule("id"))
         assertEquals(2, stores.size)
     }
 

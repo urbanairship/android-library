@@ -330,8 +330,16 @@ internal class AutomationEngine(
     }
 
     override suspend fun getSchedules(): List<AutomationSchedule> = withContext(dispatcher) {
-        return@withContext store
-            .getSchedules()
+        val schedules = try {
+            store.getSchedules()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            UALog.e(e) { "Failed to load schedules" }
+            return@withContext emptyList()
+        }
+
+        return@withContext schedules
             .filter { !it.shouldDelete(clock.now()) }
             .map { it.schedule }
     }

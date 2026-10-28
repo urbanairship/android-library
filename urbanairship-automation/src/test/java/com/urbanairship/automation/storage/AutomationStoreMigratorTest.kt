@@ -703,6 +703,27 @@ public class AutomationStoreMigratorTest {
     }
 
     @Test
+    public fun testBackfillRetriedWhenStoreReadFails(): TestResult = runTest {
+        automationStore.upsertSchedules(listOf("current-1")) { id, _ -> scheduleData(id, 2) }
+        // Like RecoveringAutomationStore, a failed full-list read throws instead of returning nothing.
+        val failingStore = object : AutomationStoreInterface by automationStore {
+            override suspend fun getSchedules(): List<AutomationScheduleData> =
+                throw SQLiteDiskIOException("disk I/O error")
+        }
+        val failingMigrator = AutomationStoreMigrator(legacySource, failingStore, ledger, preferenceStore, clock)
+
+        failingMigrator.migrateData()
+
+        // Nothing was recorded and the run is not marked complete, so the counts are not lost.
+        assertTrue(ledger.recorded.isEmpty())
+        assertTrue(preferenceStore.get(AutomationStoreMigrator.LEDGER_BACKFILL_COMPLETED_KEY) != true)
+
+        migrator.migrateData()
+
+        assertEquals(1, ledger.recorded.size)
+    }
+
+    @Test
     public fun testBackfillLedgerEvents() {
         val timestamp = Instant.ofEpochMilli(1000)
         val schedules = listOf(

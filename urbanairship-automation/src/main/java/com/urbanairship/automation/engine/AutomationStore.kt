@@ -112,6 +112,9 @@ internal class SerialAccessAutomationStore(private val store: AutomationStoreInt
  * underlying store is recreated so a corrupted or closed connection does not fail every later call.
  *
  * Callers that must know a write failed check the returned data, which is empty on failure.
+ * The one exception is the full-list [getSchedules], which rethrows after recovering: callers
+ * that clean up everything outside the list (trigger restore, ledger reconcile) would otherwise
+ * mistake a failed read for "no schedules" and delete data that is still valid.
  * Not thread safe; wrap in [SerialAccessAutomationStore].
  *
  * @param create Builds a fresh store; called once up front and again after each storage failure.
@@ -123,7 +126,7 @@ internal class RecoveringAutomationStore(
     private var store = create()
 
     override suspend fun getSchedules(): List<AutomationScheduleData> =
-        guard("getSchedules", emptyList()) { it.getSchedules() }
+        guard("getSchedules", emptyList(), rethrow = true) { it.getSchedules() }
 
     override suspend fun getSchedules(group: String): List<AutomationScheduleData> =
         guard("getSchedules", emptyList()) { it.getSchedules(group) }
@@ -166,6 +169,7 @@ internal class RecoveringAutomationStore(
     private suspend fun <T> guard(
         operation: String,
         fallback: T,
+        rethrow: Boolean = false,
         block: suspend (AutomationStoreInterface) -> T
     ): T {
         return try {
@@ -176,6 +180,7 @@ internal class RecoveringAutomationStore(
             if (!e.isStorageFailure()) throw e
             UALog.e(e) { "Automation store $operation failed" }
             rebuild()
+            if (rethrow) throw e
             fallback
         }
     }
