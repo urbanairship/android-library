@@ -404,7 +404,7 @@ internal abstract class AutomationStore : RoomDatabase(), AutomationStoreInterfa
         // An unparsable row starts fresh; only a failed read should fail the caller.
         return try {
             entity.toTriggerData()
-        } catch (e: Exception) {
+        } catch (e: JsonException) {
             UALog.w(e) { "Failed to get trigger: $triggerID for schedule: $scheduleID" }
             null
         }

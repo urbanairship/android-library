@@ -7,6 +7,7 @@ import com.urbanairship.automation.engine.AutomationScheduleData
 import com.urbanairship.automation.engine.AutomationScheduleState
 import com.urbanairship.automation.engine.AutomationStore
 import com.urbanairship.automation.engine.PreparedScheduleInfo
+import com.urbanairship.automation.engine.TriggerEntity
 import com.urbanairship.automation.engine.TriggeringInfo
 import com.urbanairship.automation.engine.triggerprocessor.TriggerData
 import com.urbanairship.deferred.DeferredTriggerContext
@@ -279,6 +280,15 @@ public class AutomationStoreTest {
 
         assertNull(store.getSchedule("bar"))
         assertNull(store.getTrigger("bar", "trigger"))
+    }
+
+    @Test
+    public fun testGetTriggerUnparsableRowReturnsNull(): TestResult = runTest {
+        store.dao.upsertTriggers(
+            listOf(TriggerEntity(triggerId = "trigger", scheduleId = "foo", state = JsonValue.wrap("not a trigger")))
+        )
+
+        assertNull(store.getTrigger("foo", "trigger"))
     }
 
     @Test
