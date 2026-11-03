@@ -4,6 +4,7 @@ package com.urbanairship.automation.engine
 
 import android.content.Context
 import android.database.SQLException
+import android.database.sqlite.SQLiteException
 import androidx.annotation.RestrictTo
 import androidx.core.content.ContextCompat
 import androidx.room.Dao
@@ -33,6 +34,7 @@ import com.urbanairship.db.SuspendingBatchedQueryHelper.runBatched
 import com.urbanairship.json.JsonException
 import com.urbanairship.json.JsonTypeConverters
 import com.urbanairship.json.JsonValue
+import com.urbanairship.util.Clock
 import com.urbanairship.util.SerialQueue
 import com.urbanairship.util.TimeTypeConverters
 import java.time.Instant
@@ -40,8 +42,25 @@ import org.jetbrains.annotations.VisibleForTesting
 import java.io.File
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
-internal interface AutomationStoreInterface: ScheduleStoreInterface, TriggerStoreInterface
+internal interface AutomationStoreInterface: ScheduleStoreInterface, TriggerStoreInterface {
+
+    /**
+     * Writes migrated schedules and their triggers in one transaction, or nothing when any of
+     * the schedules is already stored, since that batch was written by an earlier call.
+     *
+     * Skipping the whole batch keeps a schedule deleted since that earlier call from coming back.
+     *
+     * @param schedules The schedules to write.
+     * @param triggers The trigger state of [schedules].
+     */
+    suspend fun insertMigratedSchedules(
+        schedules: List<AutomationScheduleData>,
+        triggers: List<TriggerData>
+    )
+}
 
 internal interface ScheduleStoreInterface {
     suspend fun getSchedules(): List<AutomationScheduleData>
@@ -105,83 +124,109 @@ internal class SerialAccessAutomationStore(private val store: AutomationStoreInt
     override suspend fun deleteTriggers(scheduleIDs: List<String>) = queue.run { store.deleteTriggers(scheduleIDs) }
 
     override suspend fun deleteTriggers(scheduleID: String, triggerIDs: Set<String>) = queue.run { store.deleteTriggers(scheduleID, triggerIDs) }
+
+    override suspend fun insertMigratedSchedules(
+        schedules: List<AutomationScheduleData>, triggers: List<TriggerData>
+    ) = queue.run { store.insertMigratedSchedules(schedules, triggers) }
 }
 
 /**
- * Keeps storage failures from reaching callers: reads return empty, writes are logged, and the
- * underlying store is recreated so a corrupted or closed connection does not fail every later call.
+ * Recreates the underlying store after a storage failure, so a corrupted or closed connection
+ * does not fail every later call. The failure is still thrown: an empty or missing result
+ * would be indistinguishable from real data, and callers would act on it (delete triggers,
+ * save a sync checkpoint, finish a migration).
  *
- * Callers that must know a write failed check the returned data, which is empty on failure.
- * The one exception is the full-list [getSchedules], which rethrows after recovering: callers
- * that clean up everything outside the list (trigger restore, ledger reconcile) would otherwise
- * mistake a failed read for "no schedules" and delete data that is still valid.
+ * When the rebuilt store fails again, calls throw for a growing interval without touching the
+ * database: each reopen can block for seconds in [RetryingSQLiteOpenHelper], and every call
+ * waits in line behind it.
  * Not thread safe; wrap in [SerialAccessAutomationStore].
  *
+ * @param clock Times the fail-fast interval.
  * @param create Builds a fresh store; called once up front and again after each storage failure.
  */
 internal class RecoveringAutomationStore(
+    private val clock: Clock = Clock.DEFAULT_CLOCK,
     private val create: () -> AutomationStoreInterface
 ) : AutomationStoreInterface {
 
     private var store = create()
+    private var consecutiveFailures = 0
+    private var unavailableUntil = Duration.ZERO
 
     override suspend fun getSchedules(): List<AutomationScheduleData> =
-        guard("getSchedules", emptyList(), rethrow = true) { it.getSchedules() }
+        recovering("getSchedules") { it.getSchedules() }
 
     override suspend fun getSchedules(group: String): List<AutomationScheduleData> =
-        guard("getSchedules", emptyList()) { it.getSchedules(group) }
+        recovering("getSchedules") { it.getSchedules(group) }
 
     override suspend fun getSchedules(ids: List<String>): List<AutomationScheduleData> =
-        guard("getSchedules", emptyList()) { it.getSchedules(ids) }
+        recovering("getSchedules") { it.getSchedules(ids) }
 
     override suspend fun updateSchedule(
         id: String, closure: (AutomationScheduleData) -> AutomationScheduleData
-    ): AutomationScheduleData? = guard("updateSchedule", null) { it.updateSchedule(id, closure) }
+    ): AutomationScheduleData? = recovering("updateSchedule") { it.updateSchedule(id, closure) }
 
     override suspend fun upsertSchedules(
         ids: List<String>, closure: (String, AutomationScheduleData?) -> AutomationScheduleData
-    ): List<AutomationScheduleData> = guard("upsertSchedules", emptyList()) { it.upsertSchedules(ids, closure) }
+    ): List<AutomationScheduleData> = recovering("upsertSchedules") { it.upsertSchedules(ids, closure) }
 
     override suspend fun deleteSchedules(ids: List<String>) =
-        guard("deleteSchedules", Unit) { it.deleteSchedules(ids) }
+        recovering("deleteSchedules") { it.deleteSchedules(ids) }
 
     override suspend fun deleteSchedules(group: String) =
-        guard("deleteSchedules", Unit) { it.deleteSchedules(group) }
+        recovering("deleteSchedules") { it.deleteSchedules(group) }
 
     override suspend fun getSchedule(id: String): AutomationScheduleData? =
-        guard("getSchedule", null) { it.getSchedule(id) }
+        recovering("getSchedule") { it.getSchedule(id) }
 
     override suspend fun getTrigger(scheduleID: String, triggerID: String): TriggerData? =
-        guard("getTrigger", null) { it.getTrigger(scheduleID, triggerID) }
+        recovering("getTrigger") { it.getTrigger(scheduleID, triggerID) }
 
     override suspend fun upsertTriggers(triggers: List<TriggerData>) =
-        guard("upsertTriggers", Unit) { it.upsertTriggers(triggers) }
+        recovering("upsertTriggers") { it.upsertTriggers(triggers) }
 
     override suspend fun deleteTriggersExcluding(scheduleIDs: List<String>) =
-        guard("deleteTriggersExcluding", Unit) { it.deleteTriggersExcluding(scheduleIDs) }
+        recovering("deleteTriggersExcluding") { it.deleteTriggersExcluding(scheduleIDs) }
 
     override suspend fun deleteTriggers(scheduleIDs: List<String>) =
-        guard("deleteTriggers", Unit) { it.deleteTriggers(scheduleIDs) }
+        recovering("deleteTriggers") { it.deleteTriggers(scheduleIDs) }
 
     override suspend fun deleteTriggers(scheduleID: String, triggerIDs: Set<String>) =
-        guard("deleteTriggers", Unit) { it.deleteTriggers(scheduleID, triggerIDs) }
+        recovering("deleteTriggers") { it.deleteTriggers(scheduleID, triggerIDs) }
 
-    private suspend fun <T> guard(
+    override suspend fun insertMigratedSchedules(
+        schedules: List<AutomationScheduleData>, triggers: List<TriggerData>
+    ) = recovering("insertMigratedSchedules") { it.insertMigratedSchedules(schedules, triggers) }
+
+    private suspend fun <T> recovering(
         operation: String,
-        fallback: T,
-        rethrow: Boolean = false,
         block: suspend (AutomationStoreInterface) -> T
     ): T {
+        if (clock.elapsedRealtime() < unavailableUntil) {
+            throw SQLiteException("Automation store unavailable after repeated failures")
+        }
+
         return try {
-            block(store)
+            block(store).also { consecutiveFailures = 0 }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (!e.isStorageFailure()) throw e
-            UALog.e(e) { "Automation store $operation failed" }
-            rebuild()
-            if (rethrow) throw e
-            fallback
+            if (e.isStorageFailure()) {
+                UALog.e(e) { "Automation store $operation failed" }
+                recordFailure()
+            }
+            throw e
+        }
+    }
+
+    private fun recordFailure() {
+        consecutiveFailures++
+        rebuild()
+
+        // The first failure gets an immediate retry on the rebuilt store; later ones back off.
+        if (consecutiveFailures > 1) {
+            val backoff = MIN_BACKOFF * (1 shl (consecutiveFailures - 2).coerceAtMost(6))
+            unavailableUntil = clock.elapsedRealtime() + backoff.coerceAtMost(MAX_BACKOFF)
         }
     }
 
@@ -194,14 +239,27 @@ internal class RecoveringAutomationStore(
         store = create()
     }
 
-    /**
-     * True for SQLite errors, including the plain [RuntimeException] that
-     * [RetryingSQLiteOpenHelper] throws once its retries run out, which only carries the
-     * SQLite error as its cause. Covers androidx's `SQLiteException`, an alias of [SQLException].
-     */
-    private fun Throwable.isStorageFailure(): Boolean =
-        generateSequence(this) { it.cause }.any { it is SQLException }
+    private companion object {
+        val MIN_BACKOFF = 1.seconds
+        val MAX_BACKOFF = 60.seconds
+    }
 }
+
+/**
+ * True for SQLite errors, including the plain [RuntimeException] that
+ * [RetryingSQLiteOpenHelper] throws once its retries run out, which only carries the
+ * SQLite error as its cause. Covers androidx's `SQLiteException`, an alias of [SQLException].
+ *
+ * Also true for the [IllegalStateException] a closed database throws ("attempt to re-open an
+ * already-closed object"), which is how calls fail after the framework's corruption handler
+ * closes the connection.
+ */
+internal fun Throwable.isStorageFailure(): Boolean =
+    generateSequence(this) { it.cause }.any {
+        it is SQLException ||
+            (it is IllegalStateException && it.message?.contains("already-closed") == true) ||
+            (it is IllegalStateException && it.message?.contains("connection pool has been closed") == true)
+    }
 
 /** @hide */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
@@ -342,9 +400,11 @@ internal abstract class AutomationStore : RoomDatabase(), AutomationStoreInterfa
     }
 
     override suspend fun getTrigger(scheduleID: String, triggerID: String): TriggerData? {
+        val entity = dao.getTrigger(scheduleID, triggerID) ?: return null
+        // An unparsable row starts fresh; only a failed read should fail the caller.
         return try {
-            dao.getTrigger(scheduleID, triggerID)?.toTriggerData()
-        } catch (e: JsonException) {
+            entity.toTriggerData()
+        } catch (e: Exception) {
             UALog.w(e) { "Failed to get trigger: $triggerID for schedule: $scheduleID" }
             null
         }
@@ -364,6 +424,15 @@ internal abstract class AutomationStore : RoomDatabase(), AutomationStoreInterfa
 
     override suspend fun deleteTriggers(scheduleID: String, triggerIDs: Set<String>) {
         dao.deleteTriggers(scheduleID, triggerIDs)
+    }
+
+    override suspend fun insertMigratedSchedules(
+        schedules: List<AutomationScheduleData>, triggers: List<TriggerData>
+    ) {
+        dao.insertMigratedSchedules(
+            schedules.map { ScheduleEntity.fromScheduleData(it) },
+            triggers.map { TriggerEntity(it) }
+        )
     }
 }
 
@@ -506,6 +575,14 @@ internal interface AutomationDao {
      */
     @Query("DELETE FROM automation_trigger_data WHERE scheduleId = :scheduleIds AND triggerId IN (:triggerIds) ")
     suspend fun deleteTriggersInternal(scheduleIds: String, triggerIds: Set<String>)
+
+    /** Inserts [schedules] and [triggers] unless any of the schedules already exists. */
+    @Transaction
+    suspend fun insertMigratedSchedules(schedules: List<ScheduleEntity>, triggers: List<TriggerEntity>) {
+        if (getSchedules(schedules.map { it.scheduleId }).isNotEmpty()) return
+        upsertSchedulesInternal(schedules)
+        upsertTriggers(triggers)
+    }
 }
 
 @Entity(tableName = "schedules")

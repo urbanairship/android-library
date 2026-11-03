@@ -1,5 +1,6 @@
 package com.urbanairship.automation.remotedata
 
+import android.database.sqlite.SQLiteDiskIOException
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.urbanairship.TestClock
 import com.urbanairship.automation.AutomationSchedule
@@ -789,6 +790,61 @@ public class AutomationRemoteDataSubscriberTest {
         advanceUntilIdle()
 
         coVerify(timeout = 2000) { engine.upsertSchedules(secondSchedules) }
+    }
+
+    /** A failed write must not save the checkpoint, or the schedules are skipped for good. */
+    @Test
+    public fun testFailedUpsertIsRetriedOnTheSamePayload(): TestResult = runTest {
+        val schedules = makeSchedules(source = RemoteDataSource.APP)
+        val data = InAppRemoteData(
+            payload = mapOf(
+                RemoteDataSource.APP to InAppRemoteData.Payload(
+                    InAppRemoteData.Data(schedules, emptyList()),
+                    clock.now()
+                )
+            )
+        )
+        coEvery { engine.upsertSchedules(any()) } throws SQLiteDiskIOException("disk I/O error")
+
+        subscriber.subscribe()
+        advanceUntilIdle()
+        updatesFlow.emit(data)
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { sourceInfoStore.setSourceInfo(any(), any(), any()) }
+
+        // An identical payload is not "up to date", so the schedules are written this time.
+        coEvery { engine.upsertSchedules(any()) } just runs
+        updatesFlow.emit(data)
+        advanceUntilIdle()
+
+        coVerify(exactly = 2) { engine.upsertSchedules(schedules) }
+        coVerify(exactly = 1) { sourceInfoStore.setSourceInfo(any(), RemoteDataSource.APP, any()) }
+    }
+
+    /** A schedule dropped from the listing keeps running if its stop is recorded as done. */
+    @Test
+    public fun testFailedStopDoesNotSaveCheckpoint(): TestResult = runTest {
+        val current = makeSchedules(source = RemoteDataSource.APP, count = 1)
+        coEvery { engine.getSchedules() } returns current
+        coEvery { engine.stopSchedules(any()) } throws SQLiteDiskIOException("disk I/O error")
+
+        subscriber.subscribe()
+        advanceUntilIdle()
+        updatesFlow.emit(
+            InAppRemoteData(
+                payload = mapOf(
+                    RemoteDataSource.APP to InAppRemoteData.Payload(
+                        InAppRemoteData.Data(emptyList(), emptyList()),
+                        clock.now()
+                    )
+                )
+            )
+        )
+        advanceUntilIdle()
+
+        coVerify { engine.stopSchedules(current.map { it.identifier }) }
+        coVerify(exactly = 0) { sourceInfoStore.setSourceInfo(any(), any(), any()) }
     }
 
     /** A constraint-store error also costs only one update. */

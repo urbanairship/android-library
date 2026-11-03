@@ -5,9 +5,14 @@ package com.urbanairship.automation.engine
 import android.database.SQLException
 import android.database.sqlite.SQLiteDatabaseCorruptException
 import android.database.sqlite.SQLiteDiskIOException
+import android.database.sqlite.SQLiteException
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.urbanairship.TestClock
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.mockk
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -27,54 +32,56 @@ public class RecoveringAutomationStoreTest {
         coEvery { getSchedule("id") } returns null
     }
 
-    private val store = RecoveringAutomationStore {
+    private val clock = TestClock()
+
+    private val store = RecoveringAutomationStore(clock) {
         (if (stores.isEmpty()) firstStore else secondStore).also { stores.add(it) }
     }
 
     /** Always hands back [firstStore], so every call in a test reaches the same failing mock. */
-    private val failingStore = RecoveringAutomationStore { firstStore }
+    private val failingStore = RecoveringAutomationStore(clock) { firstStore }
 
     @Test
-    public fun testReadsReturnEmptyOnStorageFailure(): TestResult = runTest {
-        coEvery { firstStore.getSchedules(any<List<String>>()) } throws SQLiteDiskIOException("disk I/O error")
-        coEvery { firstStore.getSchedules(any<String>()) } throws SQLiteDiskIOException("disk I/O error")
-        coEvery { firstStore.getSchedule(any()) } throws SQLiteDiskIOException("disk I/O error")
-        coEvery { firstStore.getTrigger(any(), any()) } throws SQLiteDiskIOException("disk I/O error")
-
-        assertTrue(failingStore.getSchedules(listOf("id")).isEmpty())
-        assertTrue(failingStore.getSchedules("group").isEmpty())
-        assertNull(failingStore.getSchedule("id"))
-        assertNull(failingStore.getTrigger("id", "trigger"))
-    }
-
-    @Test
-    public fun testFullListReadRethrowsAfterRebuilding(): TestResult = runTest {
-        // An empty list here would read as "no schedules" and make callers delete valid data.
+    public fun testStorageFailureIsRethrownAfterRebuilding(): TestResult = runTest {
+        // An empty result would read as "no schedules" and make callers delete valid data.
         coEvery { firstStore.getSchedules() } throws SQLiteDatabaseCorruptException("malformed")
 
-        try {
-            store.getSchedules()
-            fail("Expected SQLiteDatabaseCorruptException")
-        } catch (e: SQLiteDatabaseCorruptException) {
-            assertEquals("malformed", e.message)
-        }
+        assertThrows<SQLiteDatabaseCorruptException> { store.getSchedules() }
 
-        // Recovered for the next call, which reaches the new instance.
+        // The next call reaches the rebuilt instance.
         assertEquals(2, stores.size)
         assertTrue(store.getSchedules().isEmpty())
     }
 
     @Test
-    public fun testWritesAreSwallowedOnStorageFailure(): TestResult = runTest {
-        coEvery { firstStore.upsertSchedules(any(), any()) } throws SQLiteDiskIOException("disk I/O error")
-        coEvery { firstStore.updateSchedule(any(), any()) } throws SQLiteDiskIOException("disk I/O error")
-        coEvery { firstStore.deleteSchedules(any<List<String>>()) } throws SQLiteDiskIOException("disk I/O error")
-        coEvery { firstStore.upsertTriggers(any()) } throws SQLiteDiskIOException("disk I/O error")
+    public fun testEveryOperationRethrows(): TestResult = runTest {
+        val error = SQLiteDiskIOException("disk I/O error")
+        coEvery { firstStore.getSchedules(any<List<String>>()) } throws error
+        coEvery { firstStore.getSchedules(any<String>()) } throws error
+        coEvery { firstStore.getSchedule(any()) } throws error
+        coEvery { firstStore.getTrigger(any(), any()) } throws error
+        coEvery { firstStore.upsertSchedules(any(), any()) } throws error
+        coEvery { firstStore.updateSchedule(any(), any()) } throws error
+        coEvery { firstStore.deleteSchedules(any<List<String>>()) } throws error
+        coEvery { firstStore.upsertTriggers(any()) } throws error
+        coEvery { firstStore.insertMigratedSchedules(any(), any()) } throws error
 
-        assertTrue(failingStore.upsertSchedules(listOf("id")) { _, _ -> error("unused") }.isEmpty())
-        assertNull(failingStore.updateSchedule("id") { it })
-        failingStore.deleteSchedules(listOf("id"))
-        failingStore.upsertTriggers(emptyList())
+        val calls = listOf<suspend () -> Unit>(
+            { failingStore.getSchedules(listOf("id")) },
+            { failingStore.getSchedules("group") },
+            { failingStore.getSchedule("id") },
+            { failingStore.getTrigger("id", "trigger") },
+            { failingStore.upsertSchedules(listOf("id")) { _, _ -> error("unused") } },
+            { failingStore.updateSchedule("id") { it } },
+            { failingStore.deleteSchedules(listOf("id")) },
+            { failingStore.upsertTriggers(emptyList()) },
+            { failingStore.insertMigratedSchedules(emptyList(), emptyList()) }
+        )
+        calls.forEach { call ->
+            assertThrows<SQLiteDiskIOException> { call() }
+            // Past the fail-fast interval, so the next call reaches the failing store.
+            clock.advanceBy(10.minutes)
+        }
     }
 
     @Test
@@ -82,40 +89,89 @@ public class RecoveringAutomationStoreTest {
         // RetryingSQLiteOpenHelper throws a plain RuntimeException carrying the SQLite error.
         coEvery { firstStore.getSchedule(any()) } throws RuntimeException(SQLiteDiskIOException("disk I/O error"))
 
-        assertNull(store.getSchedule("id"))
+        assertThrows<RuntimeException> { store.getSchedule("id") }
         assertEquals(2, stores.size)
+    }
+
+    @Test
+    public fun testClosedDatabaseIsTreatedAsStorageFailure(): TestResult = runTest {
+        // Thrown by every call once the framework's corruption handler has closed the connection.
+        coEvery { firstStore.getSchedule(any()) } throws
+            IllegalStateException("attempt to re-open an already-closed object: SQLiteDatabase: /data/store")
+
+        assertThrows<IllegalStateException> { store.getSchedule("id") }
+        assertEquals(2, stores.size)
+        assertNull(store.getSchedule("id"))
     }
 
     @Test
     public fun testClosedConnectionIsTreatedAsStorageFailure(): TestResult = runTest {
         coEvery { firstStore.getSchedule(any()) } throws SQLException("connection is closed")
 
-        assertNull(store.getSchedule("id"))
+        assertThrows<SQLException> { store.getSchedule("id") }
         assertEquals(2, stores.size)
     }
 
     @Test
-    public fun testStoreIsRebuiltAfterFailure(): TestResult = runTest {
-        coEvery { firstStore.getSchedule("id") } throws SQLiteDatabaseCorruptException("malformed")
-
-        assertNull(store.getSchedule("id"))
-        assertEquals(2, stores.size)
-
-        // Later calls reach the new instance instead of the failed one.
-        assertTrue(store.getSchedules().isEmpty())
-        assertEquals(2, stores.size)
-    }
-
-    @Test
-    public fun testOtherFailuresAreRethrown(): TestResult = runTest {
+    public fun testOtherFailuresAreRethrownWithoutRebuilding(): TestResult = runTest {
         coEvery { firstStore.getSchedules() } throws IllegalStateException("not storage")
 
-        try {
-            store.getSchedules()
-            fail("Expected IllegalStateException")
-        } catch (e: IllegalStateException) {
-            assertEquals("not storage", e.message)
-        }
+        assertThrows<IllegalStateException> { store.getSchedules() }
         assertEquals(1, stores.size)
+    }
+
+    @Test
+    public fun testRepeatedFailuresFailFastWithGrowingBackoff(): TestResult = runTest {
+        coEvery { firstStore.getSchedule(any()) } throws SQLiteDiskIOException("disk I/O error")
+
+        // The first failure is retried straight away on the rebuilt store.
+        assertThrows<SQLiteDiskIOException> { failingStore.getSchedule("id") }
+        assertThrows<SQLiteDiskIOException> { failingStore.getSchedule("id") }
+        coVerify(exactly = 2) { firstStore.getSchedule(any()) }
+
+        // The second one starts a 1s interval that throws without touching the store.
+        assertThrows<SQLiteException> { failingStore.getSchedule("id") }
+        coVerify(exactly = 2) { firstStore.getSchedule(any()) }
+
+        clock.advanceBy(1.seconds)
+        assertThrows<SQLiteDiskIOException> { failingStore.getSchedule("id") }
+        coVerify(exactly = 3) { firstStore.getSchedule(any()) }
+
+        // The interval doubles after each further failure.
+        clock.advanceBy(1.seconds)
+        assertThrows<SQLiteException> { failingStore.getSchedule("id") }
+        coVerify(exactly = 3) { firstStore.getSchedule(any()) }
+        clock.advanceBy(1.seconds)
+        assertThrows<SQLiteDiskIOException> { failingStore.getSchedule("id") }
+        coVerify(exactly = 4) { firstStore.getSchedule(any()) }
+    }
+
+    @Test
+    public fun testSuccessResetsBackoff(): TestResult = runTest {
+        var calls = 0
+        coEvery { firstStore.getSchedule(any()) } coAnswers {
+            calls++
+            if (calls == 3) null else throw SQLiteDiskIOException("disk I/O error")
+        }
+
+        assertThrows<SQLiteDiskIOException> { failingStore.getSchedule("id") }
+        assertThrows<SQLiteDiskIOException> { failingStore.getSchedule("id") }
+        clock.advanceBy(1.seconds)
+        assertNull(failingStore.getSchedule("id"))
+
+        // After a success, a single failure is retried straight away again.
+        assertThrows<SQLiteDiskIOException> { failingStore.getSchedule("id") }
+        assertThrows<SQLiteDiskIOException> { failingStore.getSchedule("id") }
+        coVerify(exactly = 5) { firstStore.getSchedule(any()) }
+    }
+
+    private suspend inline fun <reified T : Throwable> assertThrows(block: suspend () -> Unit) {
+        try {
+            block()
+        } catch (e: Throwable) {
+            if (e !is T) throw e
+            return
+        }
+        fail("Expected ${T::class.java.simpleName}")
     }
 }

@@ -23,13 +23,16 @@ import com.urbanairship.util.TaskSleeper
 import com.urbanairship.util.minus
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -41,6 +44,11 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 import org.jetbrains.annotations.VisibleForTesting
 
+/**
+ * The suspending calls throw when the schedule store fails, instead of returning empty or
+ * partial results, so a caller never acts on data that was not read or written. A caller that
+ * records work as done (remote-data sync) skips that on a throw and retries later.
+ */
 internal interface AutomationEngineInterface {
     fun setEnginePaused(paused: Boolean)
     fun setExecutionPaused(paused: Boolean)
@@ -90,6 +98,9 @@ internal class AutomationEngine(
             AutomationScheduleState.PREPARED,
             AutomationScheduleState.TRIGGERED
         )
+
+        /** Waits between restore attempts; the later ones outlast the store's fail-fast interval. */
+        val RESTORE_RETRY_DELAYS = listOf(1.seconds, 5.seconds, 15.seconds)
     }
     enum class ScheduleRestoreState {
         IDLE,
@@ -98,7 +109,12 @@ internal class AutomationEngine(
     }
 
     private val supervisorJob = SupervisorJob()
-    private val scope = CoroutineScope(dispatcher + supervisorJob)
+
+    // A task that fails on a store error is abandoned; the next trigger, sync or launch retries it.
+    private val failureHandler = CoroutineExceptionHandler { _, e ->
+        UALog.e(e) { "Automation engine task failed" }
+    }
+    private val scope = CoroutineScope(dispatcher + supervisorJob + failureHandler)
 
     private var isPaused = MutableStateFlow(false)
     private var isExecutionPaused = MutableStateFlow(false)
@@ -130,7 +146,7 @@ internal class AutomationEngine(
 
         scope.launch {
             tolerateFailure("migrate stored automations") { automationStoreMigrator.migrateData() }
-            tolerateFailure("restore schedules") { restoreSchedules() }
+            tolerateFailure("restore schedules") { restoreSchedulesWithRetry() }
             // Every public call waits for RESTORED, so it must be reached even when storage fails.
             restoreState.value = ScheduleRestoreState.RESTORED
 
@@ -144,10 +160,11 @@ internal class AutomationEngine(
                 }
             }
 
+            // Collectors catch per item: a throw would end the collector, and with it the engine.
             launch {
                 eventsFeed.feed.collect {
                     if (isActive) {
-                        triggerProcessor.processEvent(it)
+                        tolerateFailure("process automation event") { triggerProcessor.processEvent(it) }
                     }
                     eventsHistory.add(it)
                 }
@@ -166,7 +183,7 @@ internal class AutomationEngine(
             launch {
                 pendingExecution.collect {
                     UALog.d { "Processing pending execution queue update ${it.map { it.scheduleId }}" }
-                    processNextPendingExecution()
+                    tolerateFailure("process pending executions") { processNextPendingExecution() }
                 }
             }
         }
@@ -209,6 +226,28 @@ internal class AutomationEngine(
         } catch (e: Exception) {
             UALog.e(e) { "Failed to $description" }
         }
+    }
+
+    /**
+     * Restores schedules, retrying storage failures while the store recovers: without a restore
+     * no stored trigger is loaded for the rest of the session, since remote-data sync skips
+     * unchanged data.
+     */
+    private suspend fun restoreSchedulesWithRetry() {
+        for (wait in RESTORE_RETRY_DELAYS) {
+            try {
+                restoreSchedules()
+                return
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Anything else would fail the same way again, only later.
+                if (!e.isStorageFailure()) throw e
+                UALog.w(e) { "Failed to restore schedules, retrying in $wait" }
+            }
+            delay(wait)
+        }
+        restoreSchedules()
     }
 
     private suspend fun waitForScheduleRestore() {
@@ -330,16 +369,8 @@ internal class AutomationEngine(
     }
 
     override suspend fun getSchedules(): List<AutomationSchedule> = withContext(dispatcher) {
-        val schedules = try {
-            store.getSchedules()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            UALog.e(e) { "Failed to load schedules" }
-            return@withContext emptyList()
-        }
-
-        return@withContext schedules
+        return@withContext store
+            .getSchedules()
             .filter { !it.shouldDelete(clock.now()) }
             .map { it.schedule }
     }

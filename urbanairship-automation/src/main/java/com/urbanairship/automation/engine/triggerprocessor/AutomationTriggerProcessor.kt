@@ -242,14 +242,9 @@ internal class AutomationTriggerProcessor(
         trigger: AutomationTrigger,
         type: TriggerExecutionType
     ) : PreparedTrigger {
-        val triggerData = try {
-            store.getTrigger(schedule.identifier, trigger.id)
-        } catch (e: Exception) {
-            UALog.e(e) {
-                "Failed to get trigger for schedule ${schedule.identifier} trigger ${trigger.id}"
-            }
-            null
-        } ?: TriggerData(schedule.identifier, trigger.id)
+        // A failed read throws: fresh data here would later overwrite the stored progress.
+        val triggerData = store.getTrigger(schedule.identifier, trigger.id)
+            ?: TriggerData(schedule.identifier, trigger.id)
 
         return PreparedTrigger(
             scheduleId = schedule.identifier,

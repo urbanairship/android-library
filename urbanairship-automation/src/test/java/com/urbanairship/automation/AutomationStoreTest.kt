@@ -261,6 +261,27 @@ public class AutomationStoreTest {
     }
 
     @Test
+    public fun testInsertMigratedSchedules(): TestResult = runTest {
+        val trigger = TriggerData(scheduleId = "foo", triggerId = "trigger")
+
+        store.insertMigratedSchedules(listOf(makeSchedule("foo")), listOf(trigger))
+
+        assertNotNull(store.getSchedule("foo"))
+        assertNotNull(store.getTrigger("foo", "trigger"))
+    }
+
+    @Test
+    public fun testInsertMigratedSchedulesSkipsBatchWhenAnyExists(): TestResult = runTest {
+        store.upsertSchedules(listOf("foo")) { _, _ -> makeSchedule("foo") }
+        val trigger = TriggerData(scheduleId = "bar", triggerId = "trigger")
+
+        store.insertMigratedSchedules(listOf(makeSchedule("foo"), makeSchedule("bar")), listOf(trigger))
+
+        assertNull(store.getSchedule("bar"))
+        assertNull(store.getTrigger("bar", "trigger"))
+    }
+
+    @Test
     public fun testGetSchedulesByGroup(): TestResult = runTest {
         val original = listOf(
             makeSchedule("foo", "groupA"),

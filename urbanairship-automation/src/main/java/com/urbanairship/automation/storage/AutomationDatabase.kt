@@ -94,8 +94,7 @@ public abstract class AutomationDatabase public constructor() : RoomDatabase() {
             context: Context, config: AirshipRuntimeConfig
         ): AutomationDatabase {
             val path = databaseFile(context, config).absolutePath
-            // This DB only holds rows waiting to be migrated, so losing it is cheaper than failing every launch.
-            val openHelperFactory = RetryingSQLiteOpenHelper.Factory(FrameworkSQLiteOpenHelperFactory(), true)
+            val openHelperFactory = RetryingSQLiteOpenHelper.Factory(FrameworkSQLiteOpenHelperFactory(), false)
             return databaseBuilder(context, AutomationDatabase::class.java, path)
                 .openHelperFactory(openHelperFactory)
                 .addMigrations(

@@ -8,6 +8,7 @@ import androidx.annotation.RestrictTo
 import com.urbanairship.automation.engine.ApplicationMetrics
 import com.urbanairship.preferences.PreferenceStore
 import com.urbanairship.PrivacyManager
+import com.urbanairship.UALog
 import com.urbanairship.actions.ActionRegistry
 import com.urbanairship.actions.ActionsManifest
 import com.urbanairship.ai.InternalAirshipAi
@@ -65,6 +66,7 @@ import com.urbanairship.modules.Module
 import com.urbanairship.modules.automation.AutomationModuleFactory
 import com.urbanairship.push.PushManager
 import com.urbanairship.remotedata.RemoteData
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * Automation module loader factory implementation. Also loads IAA.
@@ -118,13 +120,29 @@ public class AutomationModuleFactoryImpl : AutomationModuleFactory {
         )
         val analyticsFactory = InAppMessageAnalyticsFactory(
             eventRecorder = eventRecorder,
+            // Display history only dedupes impressions, so a store failure must not break a display.
             displayHistoryStore = DefaultMessageDisplayHistoryStore(
                 save = { itemId, history ->
-                    automationStore.updateSchedule(itemId) { data ->
-                        data.also { it.associatedData = history }
+                    try {
+                        automationStore.updateSchedule(itemId) { data ->
+                            data.also { it.associatedData = history }
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        UALog.e(e) { "Failed to save display history for $itemId" }
                     }
                 },
-                load = { automationStore.getSchedule(it)?.associatedData }
+                load = {
+                    try {
+                        automationStore.getSchedule(it)?.associatedData
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        UALog.e(e) { "Failed to load display history for $it" }
+                        null
+                    }
+                }
             ),
             displayImpressionRuleProvider = DefaultInAppDisplayImpressionRuleProvider()
         )

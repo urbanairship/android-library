@@ -37,9 +37,25 @@ internal class AutomationStoreMigrator(
     private val clock: Clock = Clock.DEFAULT_CLOCK
 ) {
 
+    /**
+     * Migrates the legacy store, then backfills the ledger.
+     *
+     * The backfill runs even when the legacy pass fails, so schedules already in the current
+     * store keep their counts, but is only marked done once the legacy pass succeeds: the legacy
+     * schedules' counts must still reach the ledger when they migrate on a later launch. A failed
+     * legacy pass leaves its rows in place for that retry.
+     */
     internal suspend fun migrateData() {
-        migrateLegacyStore()
-        backfillCurrentStoreIfNeeded()
+        val legacyMigrated = try {
+            migrateLegacyStore()
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            UALog.e(e) { "Failed to migrate legacy automation schedules" }
+            false
+        }
+        backfillCurrentStoreIfNeeded(markCompleted = legacyMigrated)
     }
 
     /**
@@ -49,49 +65,22 @@ internal class AutomationStoreMigrator(
      * schedules this pass just moved.
      */
     private suspend fun migrateLegacyStore() {
-        try {
-            val legacyDao = legacySource.open()?.scheduleDao ?: return
+        val legacyDao = legacySource.open()?.scheduleDao ?: return
 
-            val oldSchedules = legacyDao.getSchedules()
-            if (oldSchedules.isNotEmpty()) {
-                val converted = convert(oldSchedules)
-                if (converted.isNotEmpty()) {
-                    val byId = converted.associateBy { it.scheduleData.schedule.identifier }
-                    val ids = byId.keys.toList()
-
-                    // Schedules already present in the new store indicate a prior
-                    // migration whose legacy cleanup failed. Overwriting them would
-                    // clobber whatever state they have since accumulated, so only the
-                    // missing ones are taken from the legacy store.
-                    val upserted = store.upsertSchedules(ids) { id, existing ->
-                        existing ?: requireNotNull(byId[id]).scheduleData
-                    }
-                    // The store swallows failures and returns nothing; deleting the
-                    // legacy rows after that would lose them.
-                    check(upserted.size == ids.size) { "Schedules were not written to the current store" }
-
-                    // Triggers are written separately, so a retry after a failed write
-                    // finds its schedules present and must still add the missing ones.
-                    val missingTriggers = converted
-                        .flatMap { it.triggerData }
-                        .filter { store.getTrigger(it.scheduleId, it.triggerId) == null }
-                    if (missingTriggers.isNotEmpty()) {
-                        store.upsertTriggers(missingTriggers)
-                        // Same swallowed-failure rule as the schedules above.
-                        check(missingTriggers.all { store.getTrigger(it.scheduleId, it.triggerId) != null }) {
-                            "Triggers were not written to the current store"
-                        }
-                    }
-                }
-                legacyDao.deleteSchedules(oldSchedules)
+        val oldSchedules = legacyDao.getSchedules()
+        if (oldSchedules.isNotEmpty()) {
+            val converted = convert(oldSchedules)
+            if (converted.isNotEmpty()) {
+                // Skipped when an earlier launch already wrote this batch but failed to
+                // clean up the legacy rows, so state gained since is kept.
+                store.insertMigratedSchedules(
+                    schedules = converted.map { it.scheduleData },
+                    triggers = converted.flatMap { it.triggerData }
+                )
             }
-            legacySource.delete()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            // Legacy rows stay in place so the next launch retries.
-            UALog.e(e) { "Failed to migrate legacy automation schedules" }
+            legacyDao.deleteSchedules(oldSchedules)
         }
+        legacySource.delete()
     }
 
     /**
@@ -117,7 +106,7 @@ internal class AutomationStoreMigrator(
      *
      * That same ordering is why the counts captured here are purely pre-ledger.
      */
-    private suspend fun backfillCurrentStoreIfNeeded() {
+    private suspend fun backfillCurrentStoreIfNeeded(markCompleted: Boolean) {
         try {
             if (isLedgerBackfillCompleted()) return
 
@@ -128,7 +117,9 @@ internal class AutomationStoreMigrator(
             if (events.isNotEmpty()) {
                 ledgerStore.recordEvents(events)
             }
-            markLedgerBackfillCompleted()
+            if (markCompleted) {
+                markLedgerBackfillCompleted()
+            }
         } catch (ex: Exception) {
             // Leave the flag unset so the backfill is retried on the next launch.
             UALog.e(ex) { "Failed to backfill current store execution counts into ledger" }

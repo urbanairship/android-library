@@ -678,13 +678,105 @@ public class AutomationEngineTest {
     }
 
     @Test
-    public fun testGetSchedulesReturnsEmptyWhenStoreFails(): TestResult = runTest {
+    public fun testGetSchedulesThrowsWhenStoreFails(): TestResult = runTest {
         coEvery { store.getSchedules() } throws SQLiteDiskIOException("disk I/O error")
 
         engine.start()
         advanceUntilIdle()
 
-        assertTrue(engine.getSchedules().isEmpty())
+        // An empty list would read as "no schedules" to remote-data sync.
+        try {
+            engine.getSchedules()
+            fail("Expected SQLiteDiskIOException")
+        } catch (e: SQLiteDiskIOException) {
+            // expected
+        }
+    }
+
+    @Test
+    public fun testUpsertThrowsWhenStoreFails(): TestResult = runTest {
+        engine.start()
+        advanceUntilIdle()
+        coEvery { store.upsertSchedules(any(), any()) } throws SQLiteDiskIOException("disk I/O error")
+
+        // Remote-data sync relies on this throw to skip saving its checkpoint.
+        try {
+            engine.upsertSchedules(listOf(schedule))
+            fail("Expected SQLiteDiskIOException")
+        } catch (e: SQLiteDiskIOException) {
+            // expected
+        }
+        coVerify(exactly = 0) { triggerProcessor.updateSchedules(any()) }
+    }
+
+    @Test
+    public fun testCancelDoesNotDropTriggersWhenStoreFails(): TestResult = runTest {
+        engine.start()
+        advanceUntilIdle()
+        coEvery { store.deleteSchedules(any<List<String>>()) } throws SQLiteDiskIOException("disk I/O error")
+
+        try {
+            engine.cancelSchedules(listOf("test"))
+            fail("Expected SQLiteDiskIOException")
+        } catch (e: SQLiteDiskIOException) {
+            // expected
+        }
+
+        // The row is still stored, so its triggers must stay loaded.
+        coVerify(exactly = 0) { triggerProcessor.cancel(any<List<String>>()) }
+    }
+
+    @Test
+    public fun testStartRetriesRestoreUntilItSucceeds(): TestResult = runTest {
+        var reads = 0
+        coEvery { store.getSchedules() } answers {
+            reads++
+            if (reads < 3) throw SQLiteDiskIOException("disk I/O error") else listOf(scheduleData)
+        }
+
+        engine.start()
+        advanceUntilIdle()
+
+        assertEquals(3, reads)
+        coVerify(exactly = 1) { triggerProcessor.restoreSchedules(listOf(scheduleData)) }
+    }
+
+    @Test
+    public fun testStartDoesNotRetryRestoreOnOtherFailures(): TestResult = runTest {
+        var reads = 0
+        coEvery { store.getSchedules() } answers {
+            reads++
+            throw IllegalStateException("not storage")
+        }
+        coEvery { store.getSchedule(eq("test")) } returns null
+
+        engine.start()
+        advanceUntilIdle()
+
+        assertEquals(1, reads)
+        assertNull(engine.getSchedule(schedule.identifier))
+    }
+
+    @Test
+    public fun testTriggeredScheduleFailureDoesNotStopTheEngine(): TestResult = runTest {
+        val triggerResult = TriggerResult(
+            scheduleId = "test",
+            triggerExecutionType = TriggerExecutionType.EXECUTION,
+            triggerInfo = TriggeringInfo(null, clock.currentTime)
+        )
+        every { triggerProcessor.getTriggerResults() } answers { flowOf(triggerResult, triggerResult) }
+        coEvery { store.updateSchedule(eq("test"), any()) } answers { scheduleData }
+        var reads = 0
+        coEvery { store.getSchedule(eq("test")) } answers {
+            reads++
+            if (reads == 1) throw SQLiteDiskIOException("disk I/O error") else null
+        }
+
+        engine.start()
+        advanceUntilIdle()
+
+        // The first task failed on the store and was abandoned; the second one still ran.
+        assertTrue(reads >= 2)
     }
 
     @Test
