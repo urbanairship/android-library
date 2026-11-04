@@ -57,6 +57,7 @@ import junit.framework.TestCase.assertTrue
 import junit.framework.TestCase.fail
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.flowOf
@@ -777,6 +778,141 @@ public class AutomationEngineTest {
 
         // The first task failed on the store and was abandoned; the second one still ran.
         assertTrue(reads >= 2)
+    }
+
+    @Test
+    public fun testRestoreDoesNotRepeatSchedulesHandledBeforeAFailedWrite(): TestResult = runTest {
+        val first = ledgerScheduleData(ledgerSchedule(null, "a"), AutomationScheduleState.TRIGGERED, triggerInfo = null)
+        val second = ledgerScheduleData(ledgerSchedule(null, "b"), AutomationScheduleState.TRIGGERED, triggerInfo = null)
+        var failedOnce = false
+        storeHolding(listOf(first, second)) { id ->
+            (id == "b" && !failedOnce).also { if (it) failedOnce = true }
+        }
+        coEvery { preparer.prepare(any(), any(), any(), any()) } answers {
+            val id = firstArg<AutomationSchedule>().identifier
+            SchedulePrepareResult.Prepared(
+                PreparedSchedule(
+                    info = PreparedScheduleInfo(scheduleId = id, triggerSessionId = "session"),
+                    data = PreparedScheduleData.Action(JsonValue.wrap("actions")),
+                    frequencyChecker = null
+                )
+            )
+        }
+        // Holds each schedule PREPARED, so a repeated restore would find it interrupted again.
+        coEvery { delayProcessor.process(any(), any()) } coAnswers { awaitCancellation() }
+
+        engine.start()
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { preparer.prepare(match { it.identifier == "a" }, any(), any(), any()) }
+        coVerify(exactly = 1) { preparer.prepare(match { it.identifier == "b" }, any(), any(), any()) }
+    }
+
+    @Test
+    public fun testRestoreReportsAnInterruptedExecutionOnceWhenTheWriteFails(): TestResult = runTest {
+        val executing = ledgerScheduleData(ledgerSchedule(null), AutomationScheduleState.EXECUTING, triggerInfo = null)
+        executing.setPreparedScheduleInfo(
+            PreparedScheduleInfo(scheduleId = "test", triggerSessionId = executing.triggerSessionId)
+        )
+        var writes = 0
+        storeHolding(listOf(executing)) { writes++ == 0 }
+        coEvery { executor.interrupted(any(), any()) } returns InterruptedBehavior.FINISH
+
+        engine.start()
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { executor.interrupted(any(), any()) }
+        assertEquals(2, writes)
+        assertEquals(AutomationScheduleState.IDLE, executing.scheduleState)
+    }
+
+    @Test
+    public fun testTriggeredScheduleIsRetriedAfterAStorageFailure(): TestResult = runTest {
+        val stored = ledgerScheduleData(ledgerSchedule(null), AutomationScheduleState.IDLE, triggerInfo = null)
+        storeHolding(listOf(stored))
+        var failedOnce = false
+        coEvery { store.getSchedule("test") } answers {
+            if (stored.scheduleState == AutomationScheduleState.TRIGGERED && !failedOnce) {
+                failedOnce = true
+                throw SQLiteDiskIOException("disk I/O error")
+            }
+            stored
+        }
+        coEvery { preparer.prepare(any(), any(), any(), any()) } returns SchedulePrepareResult.Skip
+        every { triggerProcessor.getTriggerResults() } answers {
+            flowOf(
+                TriggerResult(
+                    scheduleId = "test",
+                    triggerExecutionType = TriggerExecutionType.EXECUTION,
+                    triggerInfo = TriggeringInfo(null, clock.currentTime)
+                )
+            )
+        }
+
+        engine.start()
+        advanceUntilIdle()
+
+        assertTrue(failedOnce)
+        coVerify(exactly = 1) { preparer.prepare(any(), any(), any(), any()) }
+    }
+
+    @Test
+    public fun testPreparedScheduleIsPreparedAgainWhenTheExecutionCheckFails(): TestResult = runTest {
+        val stored = ledgerScheduleData(ledgerSchedule(null), AutomationScheduleState.IDLE, triggerInfo = null)
+        storeHolding(listOf(stored))
+        // The first PREPARED read is the check before queueing; fail the one after it, in the queue.
+        var preparedReads = 0
+        coEvery { store.getSchedule("test") } answers {
+            if (stored.scheduleState == AutomationScheduleState.PREPARED && ++preparedReads == 2) {
+                throw SQLiteDiskIOException("disk I/O error")
+            }
+            stored
+        }
+        val prepared = PreparedSchedule(
+            info = PreparedScheduleInfo(scheduleId = "test", triggerSessionId = stored.triggerSessionId),
+            data = PreparedScheduleData.Action(JsonValue.wrap("actions")),
+            frequencyChecker = null
+        )
+        coEvery { preparer.prepare(any(), any(), any(), any()) } returns SchedulePrepareResult.Prepared(prepared)
+        every { executor.isValid(any()) } returns true
+        every { executor.isReady(any()) } returns ScheduleReadyResult.READY
+        coEvery { executor.execute(any()) } returns ScheduleExecuteResult.FINISHED
+        every { delayProcessor.areConditionsMet(any()) } returns true
+        every { triggerProcessor.getTriggerResults() } answers {
+            flowOf(
+                TriggerResult(
+                    scheduleId = "test",
+                    triggerExecutionType = TriggerExecutionType.EXECUTION,
+                    triggerInfo = TriggeringInfo(null, clock.currentTime)
+                )
+            )
+        }
+
+        engine.start()
+        advanceUntilIdle()
+
+        coVerify(exactly = 2) { preparer.prepare(any(), any(), any(), any()) }
+        coVerify(exactly = 1) { executor.execute(any()) }
+    }
+
+    /**
+     * Backs the store mock with [schedules], applying update blocks to them in place.
+     *
+     * @param schedules The stored schedules.
+     * @param failUpdate Whether an update of the given schedule throws a disk I/O error instead.
+     */
+    private fun storeHolding(
+        schedules: List<AutomationScheduleData>,
+        failUpdate: (String) -> Boolean = { false }
+    ) {
+        val byId = schedules.associateBy { it.schedule.identifier }
+        coEvery { store.getSchedules() } answers { schedules }
+        coEvery { store.getSchedule(any()) } answers { byId[firstArg()] }
+        coEvery { store.updateSchedule(any(), any()) } answers {
+            val id = firstArg<String>()
+            if (failUpdate(id)) throw SQLiteDiskIOException("disk I/O error")
+            byId[id]?.let { secondArg<(AutomationScheduleData) -> AutomationScheduleData>()(it) }
+        }
     }
 
     @Test
