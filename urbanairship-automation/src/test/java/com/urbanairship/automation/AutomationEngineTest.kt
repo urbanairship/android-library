@@ -312,25 +312,22 @@ public class AutomationEngineTest {
     @Test
     public fun testStartRestoresWhenMigrationFails(): TestResult = runTest {
         coEvery { automationStoreMigrator.migrateData() } throws SQLiteDiskIOException("disk I/O error")
-        coEvery { store.getSchedule(eq("test")) } returns null
 
         engine.start()
         advanceUntilIdle()
 
-        // Public calls wait for the restore, so this returning shows the engine reached RESTORED.
-        assertNull(engine.getSchedule(schedule.identifier))
         coVerify { triggerProcessor.restoreSchedules(listOf(scheduleData)) }
+        // Trigger results are only collected once the restore has finished.
+        coVerify { triggerProcessor.getTriggerResults() }
     }
 
     @Test
     public fun testStartRestoresWhenStoreFails(): TestResult = runTest {
         coEvery { store.getSchedules() } throws SQLiteDiskIOException("disk I/O error")
-        coEvery { store.getSchedule(eq("test")) } returns null
 
         engine.start()
         advanceUntilIdle()
 
-        assertNull(engine.getSchedule(schedule.identifier))
         coVerify(exactly = 0) { triggerProcessor.restoreSchedules(any()) }
         coVerify { triggerProcessor.getTriggerResults() }
     }
@@ -749,35 +746,35 @@ public class AutomationEngineTest {
             reads++
             throw IllegalStateException("not storage")
         }
-        coEvery { store.getSchedule(eq("test")) } returns null
 
         engine.start()
         advanceUntilIdle()
 
         assertEquals(1, reads)
-        assertNull(engine.getSchedule(schedule.identifier))
+        coVerify { triggerProcessor.getTriggerResults() }
     }
 
     @Test
     public fun testTriggeredScheduleFailureDoesNotStopTheEngine(): TestResult = runTest {
+        val stored = ledgerScheduleData(ledgerSchedule(null), AutomationScheduleState.IDLE, triggerInfo = null)
+        storeHolding(listOf(stored))
         val triggerResult = TriggerResult(
             scheduleId = "test",
             triggerExecutionType = TriggerExecutionType.EXECUTION,
             triggerInfo = TriggeringInfo(null, clock.currentTime)
         )
         every { triggerProcessor.getTriggerResults() } answers { flowOf(triggerResult, triggerResult) }
-        coEvery { store.updateSchedule(eq("test"), any()) } answers { scheduleData }
-        var reads = 0
-        coEvery { store.getSchedule(eq("test")) } answers {
-            reads++
-            if (reads == 1) throw SQLiteDiskIOException("disk I/O error") else null
+        var prepares = 0
+        coEvery { preparer.prepare(any(), any(), any(), any()) } answers {
+            if (++prepares == 1) throw IllegalStateException("not storage")
+            SchedulePrepareResult.Skip
         }
 
         engine.start()
         advanceUntilIdle()
 
-        // The first task failed on the store and was abandoned; the second one still ran.
-        assertTrue(reads >= 2)
+        // The first task failed and was not retried; the second trigger's task still ran.
+        assertEquals(2, prepares)
     }
 
     @Test
@@ -893,6 +890,132 @@ public class AutomationEngineTest {
 
         coVerify(exactly = 2) { preparer.prepare(any(), any(), any(), any()) }
         coVerify(exactly = 1) { executor.execute(any()) }
+    }
+
+    @Test
+    public fun testFailedPrepareWriteIsRetriedWithoutPreparingAgain(): TestResult = runTest {
+        val stored = ledgerScheduleData(ledgerSchedule(null), AutomationScheduleState.IDLE, triggerInfo = null)
+        var failedOnce = false
+        storeHolding(listOf(stored)) {
+            val fail = stored.scheduleState == AutomationScheduleState.TRIGGERED && !failedOnce
+            if (fail) failedOnce = true
+            fail
+        }
+        stubPreparedExecution(stored)
+
+        engine.start()
+        advanceUntilIdle()
+
+        assertTrue(failedOnce)
+        coVerify(exactly = 1) { preparer.prepare(any(), any(), any(), any()) }
+        coVerify(exactly = 1) { executor.execute(any()) }
+    }
+
+    @Test
+    public fun testPrepareWriteThatKeepsFailingIsAbandoned(): TestResult = runTest {
+        val stored = ledgerScheduleData(ledgerSchedule(null), AutomationScheduleState.IDLE, triggerInfo = null)
+        storeHolding(listOf(stored)) { stored.scheduleState == AutomationScheduleState.TRIGGERED }
+        stubPreparedExecution(stored)
+
+        engine.start()
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { preparer.prepare(any(), any(), any(), any()) }
+        coVerify(exactly = 1) { preparer.cancelled(any()) }
+        coVerify(exactly = 0) { executor.execute(any()) }
+        assertEquals(AutomationScheduleState.TRIGGERED, stored.scheduleState)
+    }
+
+    @Test
+    public fun testExecutionIsCountedWhenTheExecutingWriteFails(): TestResult = runTest {
+        val stored = ledgerScheduleData(ledgerSchedule(null), AutomationScheduleState.IDLE, triggerInfo = null)
+        // The first write seen in PREPARED is the one to EXECUTING.
+        var failedOnce = false
+        storeHolding(listOf(stored)) {
+            val fail = stored.scheduleState == AutomationScheduleState.PREPARED && !failedOnce
+            if (fail) failedOnce = true
+            fail
+        }
+        stubPreparedExecution(stored)
+
+        engine.start()
+        advanceUntilIdle()
+
+        assertTrue(failedOnce)
+        coVerify(exactly = 1) { executor.execute(any()) }
+        assertEquals(1, stored.executionCount)
+        assertEquals(AutomationScheduleState.IDLE, stored.scheduleState)
+    }
+
+    @Test
+    public fun testIntervalEndIsRetriedAfterAStorageFailure(): TestResult = runTest {
+        val paused = ledgerScheduleData(ledgerSchedule(null), AutomationScheduleState.PAUSED, triggerInfo = null)
+        var failedOnce = false
+        storeHolding(listOf(paused)) {
+            val fail = !failedOnce
+            failedOnce = true
+            fail
+        }
+
+        engine.start()
+        advanceUntilIdle()
+
+        assertTrue(failedOnce)
+        assertEquals(AutomationScheduleState.IDLE, paused.scheduleState)
+    }
+
+    @Test
+    public fun testHandedBackScheduleFinishedOverLimitIsCancelled(): TestResult = runTest {
+        val stored = ledgerScheduleData(ledgerSchedule(null), AutomationScheduleState.IDLE, triggerInfo = null)
+        storeHolding(listOf(stored))
+        // Fail the read in the queue, after the check before queueing; the limit is spent by then.
+        var preparedReads = 0
+        var failed = false
+        coEvery { store.getSchedule("test") } answers {
+            if (stored.scheduleState == AutomationScheduleState.PREPARED && ++preparedReads == 2) {
+                failed = true
+                throw SQLiteDiskIOException("disk I/O error")
+            }
+            stored
+        }
+        coEvery { limitEvaluator.isOverLimit(any()) } answers { failed }
+        stubPreparedExecution(stored)
+
+        engine.start()
+        advanceUntilIdle()
+
+        assertTrue(failed)
+        assertEquals(AutomationScheduleState.FINISHED, stored.scheduleState)
+        coVerify(exactly = 1) { preparer.prepare(any(), any(), any(), any()) }
+        coVerify(exactly = 1) { preparer.cancelled(any()) }
+        coVerify(exactly = 0) { executor.execute(any()) }
+    }
+
+    /**
+     * Triggers [stored] once and stubs prepare and execution to succeed.
+     *
+     * @param stored The schedule to trigger.
+     */
+    private fun stubPreparedExecution(stored: AutomationScheduleData) {
+        val prepared = PreparedSchedule(
+            info = PreparedScheduleInfo(scheduleId = "test", triggerSessionId = stored.triggerSessionId),
+            data = PreparedScheduleData.Action(JsonValue.wrap("actions")),
+            frequencyChecker = null
+        )
+        coEvery { preparer.prepare(any(), any(), any(), any()) } returns SchedulePrepareResult.Prepared(prepared)
+        every { executor.isValid(any()) } returns true
+        every { executor.isReady(any()) } returns ScheduleReadyResult.READY
+        coEvery { executor.execute(any()) } returns ScheduleExecuteResult.FINISHED
+        every { delayProcessor.areConditionsMet(any()) } returns true
+        every { triggerProcessor.getTriggerResults() } answers {
+            flowOf(
+                TriggerResult(
+                    scheduleId = "test",
+                    triggerExecutionType = TriggerExecutionType.EXECUTION,
+                    triggerInfo = TriggeringInfo(null, clock.currentTime)
+                )
+            )
+        }
     }
 
     /**

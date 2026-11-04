@@ -97,14 +97,17 @@ internal class AutomationStoreMigrator(
      *
      * The completion flag is a fast path, not the guarantee. [PreferenceStore]
      * degrades a failed write to a no-op, so the flag can silently fail to
-     * persist and this can run a second time. Skipping schedules that already
-     * hold ledger events makes that re-run harmless: it runs before the engine
-     * executes anything, so an event present here was recorded by an earlier
-     * attempt, never by an execution. The two live in separate databases and
-     * cannot be written atomically, which is why correctness rests on the
-     * events rather than on the flag.
+     * persist and this can run a second time; it also re-runs on later launches
+     * while the legacy pass keeps failing. Skipping schedules that already hold
+     * ledger events makes a re-run harmless: those were counted by an earlier
+     * backfill or have executed under the ledger since. The two live in
+     * separate databases and cannot be written atomically, which is why
+     * correctness rests on the events rather than on the flag.
      *
-     * That same ordering is why the counts captured here are purely pre-ledger.
+     * A schedule with no ledger events has never executed under the ledger, so
+     * the count captured for it is purely pre-ledger.
+     *
+     * @param markCompleted Whether to set the completion flag after a successful run.
      */
     private suspend fun backfillCurrentStoreIfNeeded(markCompleted: Boolean) {
         try {

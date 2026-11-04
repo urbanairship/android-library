@@ -139,6 +139,7 @@ internal class SerialAccessAutomationStore(private val store: AutomationStoreInt
  * When the rebuilt store fails again, calls throw for a growing interval without touching the
  * database: each reopen can block for seconds in [RetryingSQLiteOpenHelper], and every call
  * waits in line behind it.
+ *
  * Not thread safe; wrap in [SerialAccessAutomationStore].
  *
  * @param clock Times the fail-fast interval.
@@ -253,6 +254,8 @@ internal class RecoveringAutomationStore(
  * Also true for the [IllegalStateException] a closed database throws ("attempt to re-open an
  * already-closed object"), which is how calls fail after the framework's corruption handler
  * closes the connection.
+ *
+ * @return True when this or any of its causes is one of those errors.
  */
 internal fun Throwable.isStorageFailure(): Boolean =
     generateSequence(this) { it.cause }.any {

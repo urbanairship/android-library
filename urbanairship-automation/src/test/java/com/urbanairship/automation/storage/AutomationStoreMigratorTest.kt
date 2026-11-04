@@ -965,7 +965,7 @@ public class AutomationStoreMigratorTest {
         )
     }
 
-        private class TestLegacySource(var database: AutomationDatabase?) : LegacyDatabaseSource {
+    private class TestLegacySource(var database: AutomationDatabase?) : LegacyDatabaseSource {
         var openError: Exception? = null
         var deleteCount = 0
 

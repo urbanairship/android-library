@@ -10,14 +10,23 @@ import java.io.File
 /** Access to the pre-rewrite automation database that [AutomationStoreMigrator] drains. */
 internal interface LegacyDatabaseSource {
 
-    /** Returns the legacy database, or `null` when there is none to migrate. */
+    /**
+     * Returns the legacy database, or `null` when there is none to migrate.
+     *
+     * @return The opened database, or `null`.
+     */
     fun open(): AutomationDatabase?
 
     /** Closes the database if open and removes its files. */
     fun delete()
 }
 
-/** Opens the legacy database only when its file exists, so it is never created on fresh installs. */
+/**
+ * Opens the legacy database only when its file exists, so it is never created on fresh installs.
+ *
+ * @param file The legacy database file.
+ * @param create Opens the database; called only when [file] exists.
+ */
 internal class FileLegacyDatabaseSource(
     private val file: File,
     private val create: () -> AutomationDatabase
