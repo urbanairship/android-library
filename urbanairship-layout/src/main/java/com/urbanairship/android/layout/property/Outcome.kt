@@ -1,6 +1,7 @@
 /* Copyright Airship and Contributors */
 package com.urbanairship.android.layout.property
 
+import com.urbanairship.android.layout.environment.SubscriptionsListType
 import com.urbanairship.android.layout.info.Identifiable
 import com.urbanairship.android.layout.property.OutcomeResolver.ACTIONS_PAYLOAD
 import com.urbanairship.android.layout.property.OutcomeResolver.stateActionId
@@ -24,7 +25,8 @@ internal sealed class Outcome : Identifiable {
         MEDIA_AUDIO("media_audio"),
         STATE_ACTION("state_action"),
         FORM("form"),
-        ASYNC_VIEW_RETRY("async_view_retry");
+        ASYNC_VIEW_RETRY("async_view_retry"),
+        SUBSCRIPTIONS("subscriptions");
 
         companion object {
             fun from(value: JsonValue): Type {
@@ -320,6 +322,90 @@ internal sealed class Outcome : Identifiable {
         }
     }
 
+    /**
+     * Changes or refreshes the nearest `subscriptions_controller`'s subscriptions.
+     */
+    data class Subscriptions(
+        override val identifier: String,
+        val command: Command
+    ) : Outcome() {
+        override val type = Type.SUBSCRIPTIONS
+
+        sealed class Command {
+            /** Loads again, which only has an effect after a failure. */
+            data object Refresh : Command()
+            data class Subscribe(val target: Target) : Command()
+            data class Unsubscribe(val target: Target) : Command()
+
+            /** Flips the user's membership of [target]. */
+            data class Toggle(val target: Target) : Command()
+        }
+
+        /** The list a command changes. */
+        sealed class Target {
+            abstract val listId: String
+            abstract val listType: SubscriptionsListType
+
+            data class Channel(override val listId: String) : Target() {
+                override val listType = SubscriptionsListType.CHANNEL
+            }
+
+            /** A contact list is held per scope, so it names the [scopes] to change. */
+            data class Contact(override val listId: String, val scopes: Set<String>) : Target() {
+                override val listType = SubscriptionsListType.CONTACT
+            }
+
+            companion object {
+                @Throws(JsonException::class)
+                fun from(content: JsonMap): Target {
+                    val type = SubscriptionsListType.from(content.require("subscription_type"))
+                    val listId: String = content.requireField("subscription_id")
+
+                    return when (type) {
+                        SubscriptionsListType.CHANNEL -> Channel(listId)
+                        SubscriptionsListType.CONTACT -> Contact(
+                            listId = listId,
+                            scopes = content.require("scopes").requireList().map { it.requireString() }.toSet()
+                        )
+                    }
+                }
+            }
+        }
+
+        companion object {
+            @Throws(JsonException::class)
+            fun from(value: JsonValue): Subscriptions {
+                val content = value.requireMap()
+                val identifier: String = content.requireField("identifier")
+
+                val command = when(CommandType.from(content.require("command"))) {
+                    CommandType.REFRESH -> Command.Refresh
+                    CommandType.SUBSCRIBE -> Command.Subscribe(Target.from(content))
+                    CommandType.UNSUBSCRIBE -> Command.Unsubscribe(Target.from(content))
+                    CommandType.TOGGLE -> Command.Toggle(Target.from(content))
+                }
+
+                return Subscriptions(identifier, command)
+            }
+        }
+
+        private enum class CommandType(val json: String) {
+            REFRESH("refresh"),
+            SUBSCRIBE("subscribe"),
+            UNSUBSCRIBE("unsubscribe"),
+            TOGGLE("toggle");
+
+            companion object {
+                @Throws(JsonException::class)
+                fun from(json: JsonValue): CommandType {
+                    val value = json.requireString()
+                    return entries.firstOrNull { it.json == value }
+                        ?: throw JsonException("Unknown command type: $value")
+                }
+            }
+        }
+    }
+
     companion object {
         @Throws(JsonException::class)
         fun fromJson(value: JsonValue): Outcome {
@@ -337,6 +423,7 @@ internal sealed class Outcome : Identifiable {
                 Type.STATE_ACTION -> SetStateAction.from(value)
                 Type.FORM -> Form.from(value)
                 Type.ASYNC_VIEW_RETRY -> AsyncViewRetry.from(value)
+                Type.SUBSCRIPTIONS -> Subscriptions.from(value)
             }
         }
 

@@ -45,6 +45,8 @@ internal class ModelEnvironment(
     val modelScope: CoroutineScope = CoroutineScope(Dispatchers.Main + SupervisorJob()),
     val attributeHandler: AttributeHandler = AttributeHandler(),
     val channelRegistrar: ThomasChannelRegistrar = ThomasChannelRegistrar(),
+    /** Where `subscriptions_controller` views get the user's subscription lists, and how they change them. */
+    val subscriptionsProvider: SubscriptionsProvider = DefaultSubscriptionsProvider(),
     val eventHandler: LayoutEventHandler = LayoutEventHandler(modelScope),
     val pagerTracker: PagersViewTracker = PagersViewTracker(),
     val stateScopes: ThomasStateScopes = ThomasStateScopes(),
@@ -101,6 +103,7 @@ internal class ModelEnvironment(
             pagerTracker = this.pagerTracker,
             stateScopes = this.stateScopes,
             channelRegistrar = this.channelRegistrar,
+            subscriptionsProvider = this.subscriptionsProvider,
             viewIdResolver = this.viewIdResolver,
             aiInference = this.aiInference,
             shuffleSeed = this.shuffleSeed,
@@ -170,6 +173,9 @@ internal sealed class LayoutEvent {
     }
 
     data class AsyncViewReload(val identifier: String) : LayoutEvent()
+
+    /** Asks the `subscriptions_controller` with this identifier to load again; others ignore it. */
+    data class SubscriptionsRefresh(val identifier: String) : LayoutEvent()
 
     data class Finish(val cancel: Boolean = false) : LayoutEvent()
 

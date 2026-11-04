@@ -4,8 +4,10 @@ package com.urbanairship.android.layout.model
 import com.urbanairship.android.layout.environment.LayoutEvent
 import com.urbanairship.android.layout.environment.LayoutState
 import com.urbanairship.android.layout.environment.ModelEnvironment
+import com.urbanairship.android.layout.environment.State
 import com.urbanairship.android.layout.environment.VideoCommand
 import com.urbanairship.android.layout.property.Outcome
+import com.urbanairship.UALog
 import com.urbanairship.json.JsonValue
 import kotlinx.coroutines.launch
 
@@ -73,6 +75,8 @@ internal open class ThomasOutcomeProcessor(
 
             is Outcome.MediaPlayback -> handleMediaPlayback(outcome)
             is Outcome.MediaAudio -> handleMediaAudio(outcome)
+
+            is Outcome.Subscriptions -> handleSubscriptions(outcome)
         }
     }
 
@@ -139,6 +143,30 @@ internal open class ThomasOutcomeProcessor(
             Outcome.MediaAudio.Command.TOGGLE ->
                 sendVideoCommand(VideoCommand.ToggleMute)
         }
+    }
+
+    // -- Subscriptions: acts on the nearest subscriptions_controller, the one in this layout state --
+
+    private suspend fun handleSubscriptions(outcome: Outcome.Subscriptions) {
+        val state = layoutState.subscriptions?.changes?.value
+        if (state == null) {
+            UALog.d { "Ignoring subscriptions outcome, there is no subscriptions controller in scope" }
+            return
+        }
+
+        if (outcome.command is Outcome.Subscriptions.Command.Refresh) {
+            broadcast(LayoutEvent.SubscriptionsRefresh(state.identifier))
+            return
+        }
+
+        val loaded = state as? State.Subscriptions.Loaded
+        if (loaded == null) {
+            UALog.d { "Ignoring subscriptions outcome, subscriptions are not loaded" }
+            return
+        }
+
+        SubscriptionsOutcomeResolver.resolve(outcome, loaded.snapshot)
+            ?.let(environment.subscriptionsProvider::apply)
     }
 
     private suspend fun broadcast(event: LayoutEvent) {

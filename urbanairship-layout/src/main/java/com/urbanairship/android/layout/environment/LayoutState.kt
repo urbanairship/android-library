@@ -54,7 +54,9 @@ internal class LayoutState(
     val parentForm: ThomasForm?,
     val pagerTracker: PagersViewTracker?,
     /** The nearest enclosing grid, the grid itself included; `$grids.current`. */
-    val grid: SharedState<GridState>? = null
+    val grid: SharedState<GridState>? = null,
+    /** The nearest enclosing `subscriptions_controller`'s state; `$subscriptions.current`. */
+    val subscriptions: SharedState<State.Subscriptions>? = null
 ) {
     val scope = CoroutineScope(AirshipDispatchers.IO + SupervisorJob())
     private var runningJobs = mutableMapOf<String, Job>()
@@ -1099,6 +1101,63 @@ internal sealed class State(val type: Type): JsonSerializable {
         }
     }
 
+    /**
+     * What a `subscriptions_controller` knows. The JSON is what a scene reads at
+     * `$subscriptions.current`, so it carries no identifier and a saved copy is not restored.
+     */
+    internal sealed class Subscriptions(open val identifier: String) : State(Type.SUBSCRIPTIONS) {
+        data class Loading(override val identifier: String) : Subscriptions(identifier)
+
+        data class Loaded(
+            override val identifier: String,
+            val snapshot: SubscriptionsSnapshot
+        ) : Subscriptions(identifier)
+
+        data class Error(
+            override val identifier: String,
+            val error: SubscriptionsError
+        ) : Subscriptions(identifier)
+
+        @Throws(JsonException::class)
+        override fun toJsonValue(): JsonValue = when (this) {
+            is Loading -> jsonMapOf(
+                IDENTIFIER to identifier,
+                STATUS to LOADING
+            )
+            is Loaded -> jsonMapOf(
+                IDENTIFIER to identifier,
+                STATUS to LOADED,
+                CHANNEL_SUBSCRIPTIONS to snapshot.channelSubscriptions.sorted(),
+                CONTACT_SUBSCRIPTIONS to snapshot.contactSubscriptions.mapValues { (_, scopes) ->
+                    scopes.map { it.toString() }.sorted()
+                },
+                EDITABLE_SUBSCRIPTION_TYPES to snapshot.editableTypes.map { it.jsonValue }.sorted()
+            )
+            is Error -> jsonMapOf(
+                IDENTIFIER to identifier,
+                STATUS to ERROR,
+                ERROR to jsonMapOf(TYPE to error.jsonValue)
+            )
+        }.toJsonValue()
+
+        companion object {
+            private const val IDENTIFIER = "identifier"
+            private const val STATUS = "status"
+            private const val LOADING = "loading"
+            private const val LOADED = "loaded"
+            private const val ERROR = "error"
+            private const val TYPE = "type"
+            private const val CHANNEL_SUBSCRIPTIONS = "channel_subscriptions"
+            private const val CONTACT_SUBSCRIPTIONS = "contact_subscriptions"
+            private const val EDITABLE_SUBSCRIPTION_TYPES = "editable_subscription_types"
+
+            @Throws(JsonException::class)
+            fun fromJson(json: JsonValue): Subscriptions = Subscriptions.Loading(
+                identifier = json.requireMap().requireField(IDENTIFIER)
+            )
+        }
+    }
+
     enum class Type(private val jsonValue: String): JsonSerializable {
         PAGER("pager"),
         FORM("form"),
@@ -1107,7 +1166,8 @@ internal sealed class State(val type: Type): JsonSerializable {
         SCORE("score"),
         LAYOUT("layout"),
         VIDEO("video"),
-        ASYNC_VIEW("async_view");
+        ASYNC_VIEW("async_view"),
+        SUBSCRIPTIONS("subscriptions");
 
         override fun toJsonValue(): JsonValue = JsonValue.wrap(jsonValue)
 
@@ -1137,6 +1197,7 @@ internal sealed class State(val type: Type): JsonSerializable {
                 Type.LAYOUT -> Layout.fromJson(json)
                 Type.VIDEO -> Video.fromJson(json)
                 Type.ASYNC_VIEW -> AsyncView.fromJson(json)
+                Type.SUBSCRIPTIONS -> Subscriptions.fromJson(json)
             }
         }
     }

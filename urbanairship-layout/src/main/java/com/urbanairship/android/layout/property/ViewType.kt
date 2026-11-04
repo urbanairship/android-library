@@ -42,6 +42,7 @@ public enum class ViewType(
     STACK_IMAGE_VIEW("stack_image_view"),
     VIDEO_CONTROLLER("video_controller"),
     ASYNC_VIEW_CONTROLLER("async_view_controller"),
+    SUBSCRIPTIONS_CONTROLLER("subscriptions_controller"),
     UNKNOWN("");
 
     public val isFormInput: Boolean
@@ -80,6 +81,7 @@ public enum class ViewType(
 
         private val CONTROLLERS = listOf(
             ASYNC_VIEW_CONTROLLER,
+            SUBSCRIPTIONS_CONTROLLER,
             CHECKBOX_CONTROLLER,
             FORM_CONTROLLER,
             NPS_FORM_CONTROLLER,

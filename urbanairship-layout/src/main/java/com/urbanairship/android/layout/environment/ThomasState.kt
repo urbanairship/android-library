@@ -24,7 +24,8 @@ internal data class ThomasState(
     val video: State.Video?,
     val asyncView: State.AsyncView?,
     val capabilities: ThomasCapabilities,
-    val grid: GridState? = null
+    val grid: GridState? = null,
+    val subscriptions: State.Subscriptions? = null
 ): JsonSerializable {
 
     private val json: JsonValue by lazy { buildJson() }
@@ -87,6 +88,12 @@ internal data class ThomasState(
                     ).toJsonValue())
                 }
 
+                subscriptions?.let { state ->
+                    put(SUBSCRIPTIONS, jsonMapOf(
+                        CURRENT to state
+                    ).toJsonValue())
+                }
+
                 grid?.let { grid ->
                     put(GRIDS, jsonMapOf(
                         CURRENT to grid
@@ -135,6 +142,7 @@ internal data class ThomasState(
         const val AI = "\$ai"
         const val ENVIRONMENT = "\$environment"
         const val GRIDS = "\$grids"
+        const val SUBSCRIPTIONS = "\$subscriptions"
     }
 }
 
@@ -187,7 +195,8 @@ internal fun makeThomasState(
     asyncView: SharedState<State.AsyncView>?,
     capabilities: StateFlow<ThomasCapabilities> =
         MutableStateFlow(ThomasCapabilities.NONE).asStateFlow(),
-    grid: SharedState<GridState>? = null
+    grid: SharedState<GridState>? = null,
+    subscriptions: SharedState<State.Subscriptions>? = null
 ): StateFlow<ThomasState> {
 
     val layout = layoutState
@@ -201,14 +210,16 @@ internal fun makeThomasState(
         flow3 = pagerState?.changes ?: MutableStateFlow(null).asStateFlow(),
         flow4 = videoState?.changes ?: MutableStateFlow(null).asStateFlow(),
         flow5 = asyncView?.changes ?: MutableStateFlow(null).asStateFlow(),
-        // combineStates stops at six flows, so the grid rides along with the capabilities.
+        // combineStates stops at six flows, so the grid and subscriptions ride along with the
+        // capabilities.
         flow6 = combineStates(
             flow1 = capabilities,
             flow2 = grid?.changes ?: MutableStateFlow(null).asStateFlow(),
-            transform = ::Pair
+            flow3 = subscriptions?.changes ?: MutableStateFlow(null).asStateFlow(),
+            transform = ::Triple
         ),
-        transform = { layout, form, pager, video, async, (capabilities, grid) ->
-            ThomasState(layout, form, pager, video, async, capabilities, grid)
+        transform = { layout, form, pager, video, async, (capabilities, grid, subscriptions) ->
+            ThomasState(layout, form, pager, video, async, capabilities, grid, subscriptions)
         }
     )
 }

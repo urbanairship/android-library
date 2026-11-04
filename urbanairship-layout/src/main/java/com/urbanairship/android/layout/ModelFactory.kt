@@ -15,6 +15,7 @@ import com.urbanairship.android.layout.environment.VideoControlState
 import com.urbanairship.android.layout.environment.VideoGroupBroadcastChannel
 import com.urbanairship.android.layout.environment.makeThomasState
 import com.urbanairship.android.layout.info.AsyncViewControllerInfo
+import com.urbanairship.android.layout.info.SubscriptionsControllerInfo
 import com.urbanairship.android.layout.info.BasicToggleLayoutInfo
 import java.util.UUID
 import com.urbanairship.android.layout.info.ButtonLayoutInfo
@@ -60,6 +61,7 @@ import com.urbanairship.android.layout.info.ViewInfo
 import com.urbanairship.android.layout.info.WebViewInfo
 import com.urbanairship.android.layout.model.AnyModel
 import com.urbanairship.android.layout.model.AsyncLayoutModel
+import com.urbanairship.android.layout.model.SubscriptionsController
 import com.urbanairship.android.layout.model.BasicToggleLayoutModel
 import com.urbanairship.android.layout.model.ButtonLayoutModel
 import com.urbanairship.android.layout.model.CheckboxController
@@ -196,6 +198,7 @@ internal class ThomasModelFactory : ModelFactory {
                 score = parent.score?.let { PARENT_SCORE_TAG },
                 layout = if (parent.layout != LayoutState.EMPTY.layout) PARENT_LAYOUT_TAG else null,
                 async = parent.asyncView?.let { PARENT_ASYNC_TAG },
+                subscriptions = parent.subscriptions?.let { PARENT_SUBSCRIPTIONS_TAG },
                 grid = parent.grid?.let { PARENT_GRID_TAG },
                 story = null  // Story doesn't need inheritance
             )
@@ -278,6 +281,7 @@ internal class ThomasModelFactory : ModelFactory {
                 PARENT_SCORE_TAG,
                 PARENT_LAYOUT_TAG,
                 PARENT_ASYNC_TAG,
+                PARENT_SUBSCRIPTIONS_TAG,
                 PARENT_GRID_TAG -> null  // Handled in buildLayoutState
                 else -> createMutableSharedState(ctrl.info.info, environment.stateStorage)  // Create new for async's controllers
             }
@@ -354,7 +358,7 @@ internal class ThomasModelFactory : ModelFactory {
     private fun thomasState(key: ThomasStateKey, environment: ModelEnvironment): StateFlow<ThomasState> {
         val scope = thomasStates.getOrPut(key) {
             makeThomasState(
-                key.form, key.layout, key.pager, key.video, key.asyncView, environment.capabilities, key.grid
+                key.form, key.layout, key.pager, key.video, key.asyncView, environment.capabilities, key.grid, key.subscriptions
             )
         }
         environment.stateScopes.add(scope, scopeOwner)
@@ -425,6 +429,10 @@ internal class ThomasModelFactory : ModelFactory {
                 identifier = info.identifier,
                 default = { State.AsyncView.Idle(identifier = info.identifier) }
             )
+            is SubscriptionsControllerInfo -> makeState(
+                identifier = info.identifier,
+                default = { State.Subscriptions.Loading(identifier = info.identifier) }
+            )
             else -> null
         }
     }
@@ -441,7 +449,8 @@ internal class ThomasModelFactory : ModelFactory {
         val pager: SharedState<State.Pager>?,
         val video: SharedState<State.Video>?,
         val asyncView: SharedState<State.AsyncView>?,
-        val grid: SharedState<GridState>?
+        val grid: SharedState<GridState>?,
+        val subscriptions: SharedState<State.Subscriptions>?
     )
 
     data class LayoutNode(
@@ -479,7 +488,8 @@ internal class ThomasModelFactory : ModelFactory {
         val story: Tag?,
         val video: List<Tag>,
         val async: Tag?,
-        val grid: Tag?
+        val grid: Tag?,
+        val subscriptions: Tag?
     ) {
         @Suppress("UNCHECKED_CAST")
         fun buildLayoutState(
@@ -543,6 +553,11 @@ internal class ThomasModelFactory : ModelFactory {
                 else -> grid?.let { gridStates[it] }
             }
 
+            val subscriptionsFlow = when (subscriptions) {
+                PARENT_SUBSCRIPTIONS_TAG -> parentLayoutState?.subscriptions
+                else -> subscriptions?.let { states[it] as? SharedState<State.Subscriptions> }
+            }
+
             val videoTag = video.firstOrNull()
             val parentVideoTag = video.getOrNull(1)
 
@@ -572,13 +587,14 @@ internal class ThomasModelFactory : ModelFactory {
                 score = scoreFlow,
                 layout = layoutFlow,
                 thomasState = thomasState(
-                    ThomasStateKey(formFlow, layoutFlow, pagerFlow, videoFlow, asyncFlow, gridFlow)
+                    ThomasStateKey(formFlow, layoutFlow, pagerFlow, videoFlow, asyncFlow, gridFlow, subscriptionsFlow)
                 ),
                 pagerTracker = pagerTracker,
                 video = videoFlow,
                 videoControl = videoControl,
                 asyncView = asyncFlow,
-                grid = gridFlow
+                grid = gridFlow,
+                subscriptions = subscriptionsFlow
             )
         }
 
@@ -592,7 +608,8 @@ internal class ThomasModelFactory : ModelFactory {
             var story: Tag? = null,
             val video: List<Tag> = emptyList(),
             var async: Tag? = null,
-            var grid: Tag? = null
+            var grid: Tag? = null,
+            var subscriptions: Tag? = null
         ) {
             fun update(type: ViewType, tag: Tag): Builder = when (type) {
                 ViewType.FORM_CONTROLLER,
@@ -605,6 +622,7 @@ internal class ThomasModelFactory : ModelFactory {
                 ViewType.STORY_INDICATOR -> copy(story = tag)
                 ViewType.VIDEO_CONTROLLER -> copy(video = listOf(tag) + video)
                 ViewType.ASYNC_VIEW_CONTROLLER -> copy(async = tag)
+                ViewType.SUBSCRIPTIONS_CONTROLLER -> copy(subscriptions = tag)
                 ViewType.GRID_LAYOUT -> copy(grid = tag)
                 else -> this
             }
@@ -619,7 +637,8 @@ internal class ThomasModelFactory : ModelFactory {
                 story = story,
                 video = video.toList(),
                 async = async,
-                grid = grid
+                grid = grid,
+                subscriptions = subscriptions
             )
         }
     }
@@ -778,6 +797,15 @@ internal class ThomasModelFactory : ModelFactory {
             is StateControllerInfo -> StateController(
                 viewInfo = info,
                 view = children.first().first,
+                environment = environment,
+                properties = properties
+            )
+
+            is SubscriptionsControllerInfo -> SubscriptionsController(
+                viewInfo = info,
+                view = children.first().first,
+                subscriptionsState = environment.layoutState.subscriptions
+                    ?: throw ModelFactoryException("Required subscriptions state was null for SubscriptionsController!"),
                 environment = environment,
                 properties = properties
             )
@@ -970,6 +998,7 @@ internal class ThomasModelFactory : ModelFactory {
         private const val PARENT_SCORE_TAG = "__parent_score__"
         private const val PARENT_LAYOUT_TAG = "__parent_layout__"
         private const val PARENT_ASYNC_TAG = "__parent_async__"
+        private const val PARENT_SUBSCRIPTIONS_TAG = "__parent_subscriptions__"
         private const val PARENT_GRID_TAG = "__parent_grid__"
     }
 }
