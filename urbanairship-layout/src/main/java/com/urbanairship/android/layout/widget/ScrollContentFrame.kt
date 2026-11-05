@@ -31,6 +31,7 @@ internal class ScrollContentFrame(context: Context) : FrameLayout(context) {
     }
 
     override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {
+        BoxShadowPainter.drawBehind(canvas, child)
         val result = super.drawChild(canvas, child, drawingTime)
         val attachedIndex = videoBackgrounds?.indexOf(child) ?: -1
         if (attachedIndex >= 0) {

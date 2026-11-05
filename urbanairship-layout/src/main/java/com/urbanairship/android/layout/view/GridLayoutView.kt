@@ -48,12 +48,14 @@ import com.urbanairship.android.layout.util.isLayoutRtl
 import com.urbanairship.android.layout.util.gridMinColumnWidth
 import com.urbanairship.android.layout.util.placeGridItems
 import com.urbanairship.android.layout.util.spreadSpace
+import com.urbanairship.android.layout.widget.BoxShadowPainter
 import com.urbanairship.android.layout.widget.AutoSizeProvider
 import com.urbanairship.android.layout.widget.BackgroundsPainter
 import com.urbanairship.android.layout.widget.Clippable
 import com.urbanairship.android.layout.widget.ClippableViewDelegate
 import com.urbanairship.android.layout.widget.FillsOfferedWidth
 import com.urbanairship.android.layout.widget.LengthBasisProvider
+import com.urbanairship.android.layout.widget.ShadowPassThrough
 import com.urbanairship.android.layout.widget.ShrinkableView
 import com.urbanairship.android.layout.widget.VideoBackgroundChildren
 import com.urbanairship.android.layout.widget.backgroundsBoxHeight
@@ -496,6 +498,7 @@ internal class GridLayoutView(
     }
 
     override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {
+        BoxShadowPainter.drawBehind(canvas, child)
         val result = super.drawChild(canvas, child, drawingTime)
         // Layers above one drawn as a real view blend against its live pixels, so they go down here.
         val attachedIndex = videoBackgrounds.indexOf(child)
@@ -552,7 +555,7 @@ internal class GridLayoutView(
         context: Context,
         val info: GridCellInfo,
         val item: View
-    ) : ViewGroup(context), AutoSizeProvider {
+    ) : ViewGroup(context), AutoSizeProvider, ShadowPassThrough {
 
         /** The grid item this cell holds, or null for a header or footer, which spans every column. */
         val gridItem: GridLayoutItemInfo? = info as? GridLayoutItemInfo

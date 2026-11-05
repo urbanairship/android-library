@@ -10,4 +10,4 @@ import android.widget.FrameLayout
  * It holds exactly one item and takes that item's declared size, so a stack asks the item, not the
  * frame, whether it [fills what it's offered][fillsOfferedWidth].
  */
-internal class ListItemFrame(context: Context) : FrameLayout(context)
+internal class ListItemFrame(context: Context) : FrameLayout(context), ShadowPassThrough

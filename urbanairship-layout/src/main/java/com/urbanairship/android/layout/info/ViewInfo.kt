@@ -26,6 +26,7 @@ import com.urbanairship.android.layout.property.Image
 import com.urbanairship.android.layout.property.conditionsIn
 import com.urbanairship.android.layout.property.LinearLayoutItemConfig
 import com.urbanairship.android.layout.property.Margin
+import com.urbanairship.android.layout.property.Shadow
 import com.urbanairship.android.layout.property.MarkdownOptions
 import com.urbanairship.android.layout.property.MediaFit
 import com.urbanairship.android.layout.property.MediaType
@@ -186,6 +187,7 @@ internal interface View {
     val type: ViewType
     val backgroundColor: Color?
     val border: Border?
+    val shadow: Shadow?
 
     val visibility: VisibilityInfo?
     val eventHandlers: List<EventHandler>?
@@ -215,6 +217,10 @@ internal class CommonViewOverrides(json: JsonMap) {
     val border = json.optionalList("border")?.map {
         ViewPropertyOverride(it) { json -> Border.fromJson(json) }
     }
+
+    val shadow = json.optionalList("shadow")?.map {
+        ViewPropertyOverride(it) { json -> Shadow.fromSelectorsJson(json) }
+    }
 }
 
 internal class BaseViewInfo(json: JsonMap) : View {
@@ -222,6 +228,7 @@ internal class BaseViewInfo(json: JsonMap) : View {
 
     override val backgroundColor = json["background_color"]?.let(Color::fromJson)
     override val border = json["border"]?.let(Border::fromJson)
+    override val shadow = json["shadow"]?.let(Shadow::fromSelectorsJson)
 
     override val visibility = json.optionalMap("visibility")?.let {
         VisibilityInfo(it)

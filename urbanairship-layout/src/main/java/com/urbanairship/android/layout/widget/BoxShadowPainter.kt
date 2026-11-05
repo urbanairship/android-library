@@ -1,0 +1,188 @@
+/* Copyright Airship and Contributors */
+package com.urbanairship.android.layout.widget
+
+import android.graphics.Bitmap
+import android.graphics.BlurMaskFilter
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.view.View
+import android.view.ViewGroup
+import androidx.annotation.ColorInt
+import androidx.annotation.MainThread
+import com.urbanairship.android.layout.R
+import com.urbanairship.android.layout.property.Border
+import com.urbanairship.android.layout.property.Shadow
+import kotlin.math.ceil
+import kotlin.math.roundToInt
+
+/**
+ * A frame that only positions one item, so the container holding the frame draws that item's
+ * shadow as though the item were its own child.
+ */
+internal interface ShadowPassThrough
+
+/**
+ * Draws a view's `box_shadow` from the container that holds it.
+ *
+ * The view can't draw the shadow itself: it lies outside the view's bounds, and a rounded view
+ * clips everything it draws to its outline. Each container calls [drawBehind] from `drawChild`, so
+ * a shadow sits directly under its own view and over every earlier sibling.
+ */
+internal object BoxShadowPainter {
+
+    /**
+     * Resolves [shadow] against [view]'s context and stores it on the view for its container.
+     *
+     * @param view The view the shadow belongs to.
+     * @param shadow The shadow, or `null` to remove one.
+     * @param border The view's border, whose corners the shadow follows.
+     */
+    @MainThread
+    fun apply(view: View, shadow: Shadow.BoxShadow?, border: Border?) {
+        val context = view.context
+        val density = context.resources.displayMetrics.density
+        val spec = shadow?.let {
+            val px = { dp: Float -> dp * density }
+            BoxShadowSpec(
+                color = it.color.resolve(context),
+                spread = px(it.radius),
+                blur = px(it.blurRadius),
+                offsetX = px(it.offsetX),
+                offsetY = px(it.offsetY),
+                cornerRadii = border?.radii { dp -> dp * density }
+            )
+        }
+
+        val hadShadow = view.getTag(R.id.ua_box_shadow) != null
+        view.setTag(R.id.ua_box_shadow, spec)
+        if (spec != null && !hadShadow) {
+            view.addOnLayoutChangeListener(invalidateOnLayout)
+        } else if (spec == null && hadShadow) {
+            view.removeOnLayoutChangeListener(invalidateOnLayout)
+        }
+        invalidateHost(view)
+    }
+
+    /**
+     * Redraws the container that draws [view]'s shadow, if it has one.
+     *
+     * Moving or hiding a view only updates its own render node, so the shadow recorded in the
+     * container's drawing stays where it was until the container is invalidated.
+     */
+    fun invalidateHost(view: View) {
+        if (view.getTag(R.id.ua_box_shadow) == null) return
+        var parent = view.parent
+        while (parent is ShadowPassThrough) parent = parent.parent
+        (parent as? View)?.invalidate()
+    }
+
+    /**
+     * Draws the shadow of [child], or of the item inside it if [child] is a [ShadowPassThrough].
+     *
+     * @param canvas The container's canvas, as passed to `drawChild`.
+     * @param child The child about to be drawn.
+     */
+    fun drawBehind(canvas: Canvas, child: View) {
+        var target = child
+        var x = 0f
+        var y = 0f
+        var alpha = 1f
+        while (true) {
+            if (target.visibility != View.VISIBLE) return
+            x += target.left + target.translationX
+            y += target.top + target.translationY
+            alpha *= target.alpha
+
+            val spec = target.getTag(R.id.ua_box_shadow) as? BoxShadowSpec
+            if (spec != null) {
+                spec.draw(canvas, x, y, target.width, target.height, alpha)
+                return
+            }
+            if (target !is ShadowPassThrough || target !is ViewGroup || target.childCount != 1) return
+            target = target.getChildAt(0)
+        }
+    }
+
+    private val invalidateOnLayout =
+        View.OnLayoutChangeListener { v, l, t, r, b, oldL, oldT, oldR, oldB ->
+            if (l != oldL || t != oldT || r != oldR || b != oldB) invalidateHost(v)
+        }
+}
+
+/** A `box_shadow` resolved to pixels and a color, with the blurred mask it last drew. */
+private class BoxShadowSpec(
+    @ColorInt val color: Int,
+    val spread: Float,
+    val blur: Float,
+    val offsetX: Float,
+    val offsetY: Float,
+    val cornerRadii: FloatArray?
+) {
+    /** How far the mask reaches past the view on each side; a blur fades out within ~3 sigma. */
+    private val pad = spread + ceil(blur * 1.8f) + 2f
+
+    /** A wide blur hides the detail lost by drawing the mask smaller and scaling it up. */
+    private val maskScale = if (blur > 4f) (4f / blur).coerceAtLeast(0.25f) else 1f
+
+    private var mask: Bitmap? = null
+    private var maskWidth = -1
+    private var maskHeight = -1
+
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val shape = Path()
+    private val rect = RectF()
+
+    fun draw(canvas: Canvas, x: Float, y: Float, width: Int, height: Int, alpha: Float) {
+        if (width <= 0 || height <= 0 || alpha <= 0f) return
+        val mask = mask(width, height)
+
+        canvas.save()
+        canvas.translate(x, y)
+        // Only the part outside the view shows, as with CSS: a translucent view doesn't reveal it.
+        rect.set(0f, 0f, width.toFloat(), height.toFloat())
+        shape.reset()
+        cornerRadii?.let { shape.addRoundRect(rect, it, Path.Direction.CW) }
+            ?: shape.addRect(rect, Path.Direction.CW)
+        canvas.clipOutPath(shape)
+
+        paint.color = color
+        paint.alpha = (Color.alpha(color) * alpha).roundToInt()
+        rect.set(-pad + offsetX, -pad + offsetY, width + pad + offsetX, height + pad + offsetY)
+        canvas.drawBitmap(mask, null, rect, paint)
+        canvas.restore()
+    }
+
+    /** The view's shape grown by [spread] and blurred, as alpha only so [color] tints it. */
+    private fun mask(width: Int, height: Int): Bitmap {
+        mask?.let { if (width == maskWidth && height == maskHeight) return it }
+
+        val bitmap = Bitmap.createBitmap(
+            ceil((width + pad * 2) * maskScale).toInt().coerceAtLeast(1),
+            ceil((height + pad * 2) * maskScale).toInt().coerceAtLeast(1),
+            Bitmap.Config.ALPHA_8
+        )
+        // A software canvas, because a hardware one only blurs from API 28.
+        val canvas = Canvas(bitmap)
+        canvas.scale(maskScale, maskScale)
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+        if (blur > 0f) fill.maskFilter = BlurMaskFilter(blur, BlurMaskFilter.Blur.NORMAL)
+
+        val grown = RectF(pad - spread, pad - spread, pad + width + spread, pad + height + spread)
+        val radii = cornerRadii
+        if (radii == null) {
+            canvas.drawRect(grown, fill)
+        } else {
+            // CSS grows each rounded corner by the spread and leaves square ones square.
+            val grownRadii = FloatArray(8) { if (radii[it] > 0f) radii[it] + spread else 0f }
+            canvas.drawPath(Path().apply { addRoundRect(grown, grownRadii, Path.Direction.CW) }, fill)
+        }
+
+        this.mask = bitmap
+        maskWidth = width
+        maskHeight = height
+        return bitmap
+    }
+}
