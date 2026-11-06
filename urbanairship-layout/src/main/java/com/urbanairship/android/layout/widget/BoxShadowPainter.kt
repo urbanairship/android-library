@@ -122,10 +122,7 @@ private class BoxShadowSpec(
     val cornerRadii: FloatArray?
 ) {
     /** How far the mask reaches past the view on each side; a blur fades out within ~3 sigma. */
-    private val pad = spread + ceil(blur * 1.8f) + 2f
-
-    /** A wide blur hides the detail lost by drawing the mask smaller and scaling it up. */
-    private val maskScale = if (blur > 4f) (4f / blur).coerceAtLeast(0.25f) else 1f
+    private val pad = ceil(spread + blur * 1.8f) + 2f
 
     private var mask: Bitmap? = null
     private var maskWidth = -1
@@ -155,20 +152,30 @@ private class BoxShadowSpec(
         canvas.restore()
     }
 
+    /**
+     * Returns the `BlurMaskFilter` radius that blurs as a CSS blur radius of [cssBlur] does.
+     *
+     * CSS blurs with a standard deviation of half the radius; Skia uses `0.57735 * radius + 0.5`.
+     *
+     * @param cssBlur The CSS blur radius, in px.
+     * @return The equivalent `BlurMaskFilter` radius, in px.
+     */
+    private fun skiaBlurRadius(cssBlur: Float): Float =
+        ((cssBlur / 2f - 0.5f) / 0.57735f).coerceAtLeast(0.01f)
+
     /** The view's shape grown by [spread] and blurred, as alpha only so [color] tints it. */
     private fun mask(width: Int, height: Int): Bitmap {
         mask?.let { if (width == maskWidth && height == maskHeight) return it }
 
         val bitmap = Bitmap.createBitmap(
-            ceil((width + pad * 2) * maskScale).toInt().coerceAtLeast(1),
-            ceil((height + pad * 2) * maskScale).toInt().coerceAtLeast(1),
+            (width + pad * 2).toInt(),
+            (height + pad * 2).toInt(),
             Bitmap.Config.ALPHA_8
         )
         // A software canvas, because a hardware one only blurs from API 28.
         val canvas = Canvas(bitmap)
-        canvas.scale(maskScale, maskScale)
         val fill = Paint(Paint.ANTI_ALIAS_FLAG)
-        if (blur > 0f) fill.maskFilter = BlurMaskFilter(blur, BlurMaskFilter.Blur.NORMAL)
+        if (blur > 0f) fill.maskFilter = BlurMaskFilter(skiaBlurRadius(blur), BlurMaskFilter.Blur.NORMAL)
 
         val grown = RectF(pad - spread, pad - spread, pad + width + spread, pad + height + spread)
         val radii = cornerRadii
