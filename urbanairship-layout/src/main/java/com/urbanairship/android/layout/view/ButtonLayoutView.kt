@@ -31,6 +31,7 @@ import com.urbanairship.android.layout.util.isWithinClickableDescendantOf
 import com.urbanairship.android.layout.util.ifNotEmpty
 import com.urbanairship.android.layout.util.isActionDown
 import com.urbanairship.android.layout.util.isActionUp
+import com.urbanairship.android.layout.widget.ShadowPassThrough
 import com.urbanairship.android.layout.widget.BackgroundsPainter
 import com.urbanairship.android.layout.widget.backgroundsBoxHeight
 import com.urbanairship.android.layout.widget.backgroundsBoxWidth
@@ -52,7 +53,7 @@ internal class ButtonLayoutView(
     val model: ButtonLayoutModel,
     viewEnvironment: ViewEnvironment,
     val itemProperties: ItemProperties?
-) : FrameLayout(context), BaseView, TappableView, ShrinkableView, Clippable {
+) : FrameLayout(context), BaseView, TappableView, ShadowPassThrough, ShrinkableView, Clippable {
 
     private val isButtonForAccessibility: Boolean
         get() = when (model.viewInfo.accessibilityRole) {
@@ -62,6 +63,8 @@ internal class ButtonLayoutView(
         }
 
     private val view = model.view.createView(context, viewEnvironment, itemProperties)
+
+    override val shadowContent: View get() = view
 
     private val rippleAnimationDuration =
         resources.getInteger(android.R.integer.config_shortAnimTime).milliseconds

@@ -557,6 +557,8 @@ internal class GridLayoutView(
         val item: View
     ) : ViewGroup(context), AutoSizeProvider, ShadowPassThrough {
 
+        override val shadowContent: View get() = item
+
         /** The grid item this cell holds, or null for a header or footer, which spans every column. */
         val gridItem: GridLayoutItemInfo? = info as? GridLayoutItemInfo
 

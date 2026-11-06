@@ -705,7 +705,9 @@ internal class ContainerLayoutView(
     }
 
     /** The frame carrying one item's declared size. See [ItemWrapper]. */
-    private class ItemFrame(context: Context) : FrameLayout(context), ItemWrapper, ShadowPassThrough
+    private class ItemFrame(context: Context) : FrameLayout(context), ItemWrapper, ShadowPassThrough {
+        override val shadowContent: View? get() = getChildAt(0)
+    }
 
     private companion object {
         /** `SparseArray` default for "the percent solve didn't run for this frame". */

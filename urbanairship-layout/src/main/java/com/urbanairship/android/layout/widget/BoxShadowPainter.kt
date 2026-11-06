@@ -9,7 +9,6 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.view.View
-import android.view.ViewGroup
 import androidx.annotation.ColorInt
 import androidx.annotation.MainThread
 import com.urbanairship.android.layout.R
@@ -19,10 +18,13 @@ import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 /**
- * A frame that only positions one item, so the container holding the frame draws that item's
- * shadow as though the item were its own child.
+ * A view that holds one item at its own bounds, so the container holding this view also draws
+ * that item's shadow, as though the item were its own child.
  */
-internal interface ShadowPassThrough
+internal interface ShadowPassThrough {
+    /** The item whose shadow the container draws, or `null` when there is none. */
+    val shadowContent: View?
+}
 
 /**
  * Draws a view's `box_shadow` from the container that holds it.
@@ -80,7 +82,8 @@ internal object BoxShadowPainter {
     }
 
     /**
-     * Draws the shadow of [child], or of the item inside it if [child] is a [ShadowPassThrough].
+     * Draws the shadow of [child], then the shadows of the items inside it through each
+     * [ShadowPassThrough], outermost first.
      *
      * @param canvas The container's canvas, as passed to `drawChild`.
      * @param child The child about to be drawn.
@@ -96,13 +99,9 @@ internal object BoxShadowPainter {
             y += target.top + target.translationY
             alpha *= target.alpha
 
-            val spec = target.getTag(R.id.ua_box_shadow) as? BoxShadowSpec
-            if (spec != null) {
-                spec.draw(canvas, x, y, target.width, target.height, alpha)
-                return
-            }
-            if (target !is ShadowPassThrough || target !is ViewGroup || target.childCount != 1) return
-            target = target.getChildAt(0)
+            (target.getTag(R.id.ua_box_shadow) as? BoxShadowSpec)
+                ?.draw(canvas, x, y, target.width, target.height, alpha)
+            target = (target as? ShadowPassThrough)?.shadowContent ?: return
         }
     }
 
