@@ -30,6 +30,8 @@ import com.urbanairship.android.layout.util.isActionUp
 import com.urbanairship.android.layout.util.isWithinBounds
 import com.urbanairship.android.layout.util.isWithinClickableDescendantOf
 import com.urbanairship.android.layout.widget.BoxShadowPainter
+import com.urbanairship.android.layout.widget.Clippable
+import com.urbanairship.android.layout.widget.ClippableViewDelegate
 import com.urbanairship.android.layout.widget.ShrinkableView
 import com.urbanairship.android.layout.widget.TappableView
 import kotlin.time.Duration.Companion.milliseconds
@@ -42,9 +44,10 @@ internal class LabelButtonView(
     val model: LabelButtonModel,
     viewEnvironment: ViewEnvironment,
     itemProperties: ItemProperties?
-) : FrameLayout(context), BaseView, TappableView, ShrinkableView {
+) : FrameLayout(context), BaseView, TappableView, ShrinkableView, Clippable {
 
     private val view: View = model.label.createView(context, viewEnvironment, itemProperties)
+    private val clippableViewDelegate = ClippableViewDelegate()
 
     override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {
         BoxShadowPainter.drawBehind(canvas, child)
@@ -175,5 +178,14 @@ internal class LabelButtonView(
 
     private fun clearRipple() {
         this.isPressed = false
+    }
+
+    // A rounded button clips its label to its corners, as iOS does.
+    override fun setClipPathBorderRadius(borderRadius: Float) {
+        clippableViewDelegate.setClipPathBorderRadius(this, borderRadius)
+    }
+
+    override fun setClipPathBorderRadius(borderRadii: FloatArray?) {
+        clippableViewDelegate.setClipPathBorderRadii(this, borderRadii)
     }
 }
