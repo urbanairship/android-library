@@ -108,16 +108,16 @@ public class SubscriptionsOutcomeProcessingTest {
     }
 
     @Test
-    public fun testRefreshAsksTheNearestControllerToLoadAgainWhateverItsStatus(): Unit = runTest {
+    public fun testRefetchAsksTheNearestControllerToLoadAgainWhateverItsStatus(): Unit = runTest {
         listOf(
             State.Subscriptions.Loading("sub"),
             loaded(),
             State.Subscriptions.Error("sub", SubscriptionsError.FAILED)
         ).forEach {
-            processor(it).process(listOf(outcome(Command.Refresh)))
+            processor(it).process(listOf(outcome(Command.Refetch)))
         }
 
-        assertEquals(List(3) { LayoutEvent.SubscriptionsRefresh("sub") }, broadcasts)
+        assertEquals(List(3) { LayoutEvent.SubscriptionsRefetch("sub") }, broadcasts)
         assertTrue(provider.applied.isEmpty())
     }
 
@@ -128,7 +128,7 @@ public class SubscriptionsOutcomeProcessingTest {
         processor(null).process(
             outcomes = listOf(
                 outcome(Command.Subscribe(Target.Channel("alerts"))),
-                outcome(Command.Refresh),
+                outcome(Command.Refetch),
                 Outcome.Dismiss("d")
             ),
             handlerOutcome = { handled += it }

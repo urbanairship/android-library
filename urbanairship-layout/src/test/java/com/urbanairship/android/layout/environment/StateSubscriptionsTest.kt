@@ -10,7 +10,6 @@ import com.urbanairship.json.JsonValue
 import com.urbanairship.json.jsonMapOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -24,7 +23,17 @@ public class StateSubscriptionsTest {
         editableTypes = setOf(SubscriptionsListType.CONTACT, SubscriptionsListType.CHANNEL)
     )
 
-    private fun json(state: State.Subscriptions) = state.toJsonValue()
+    private val allStatuses = listOf(
+        State.Subscriptions.Loading("sub"),
+        State.Subscriptions.Loaded("sub", snapshot),
+        State.Subscriptions.Error("sub", SubscriptionsError.FAILED)
+    )
+
+    /** What a scene reads. */
+    private fun json(state: State.Subscriptions) = state.toSceneJson()
+
+    /** What is saved. */
+    private fun saved(state: State.Subscriptions) = state.toJsonValue()
 
     @Test
     public fun testLoadingPublishesOnlyTheStatus() {
@@ -41,10 +50,41 @@ public class StateSubscriptionsTest {
                 "status" to "loaded",
                 "channel_subscriptions" to listOf("alerts", "promos"),
                 "contact_subscriptions" to mapOf("news" to listOf("app", "sms")),
-                "editable_subscription_types" to listOf("channel", "contact")
+                "editable_subscription_types" to listOf("channel", "contact"),
+                "refreshable_subscription_types" to emptyList<String>()
             ).toJsonValue(),
             json(State.Subscriptions.Loaded("sub", snapshot))
         )
+    }
+
+    @Test
+    public fun testLoadedPublishesRefreshableTypesSortedAndAsAnEmptyArrayWhenThereAreNone() {
+        val refreshable = snapshot.copy(
+            editableTypes = emptySet(),
+            refreshableTypes = setOf(SubscriptionsListType.CONTACT, SubscriptionsListType.CHANNEL)
+        )
+
+        assertEquals(
+            listOf("channel", "contact").map { JsonValue.wrap(it) },
+            json(State.Subscriptions.Loaded("sub", refreshable)).optMap()
+                .require("refreshable_subscription_types").requireList().list
+        )
+        assertEquals(
+            emptyList<JsonValue>(),
+            json(State.Subscriptions.Loaded("sub", snapshot)).optMap()
+                .require("refreshable_subscription_types").requireList().list
+        )
+    }
+
+    @Test
+    public fun testRefreshableTypesArePublishedOnlyWhenLoaded() {
+        listOf(
+            State.Subscriptions.Loading("sub"),
+            State.Subscriptions.Error("sub", SubscriptionsError.FAILED)
+        ).forEach {
+            assertFalse(json(it).optMap().containsKey("refreshable_subscription_types"))
+            assertFalse(json(it).optMap().containsKey("editable_subscription_types"))
+        }
     }
 
     @Test
@@ -54,7 +94,8 @@ public class StateSubscriptionsTest {
                 "status" to "loaded",
                 "channel_subscriptions" to emptyList<String>(),
                 "contact_subscriptions" to emptyMap<String, List<String>>(),
-                "editable_subscription_types" to emptyList<String>()
+                "editable_subscription_types" to emptyList<String>(),
+                "refreshable_subscription_types" to emptyList<String>()
             ).toJsonValue(),
             json(State.Subscriptions.Loaded("sub", SubscriptionsSnapshot(editableTypes = emptySet())))
         )
@@ -76,20 +117,27 @@ public class StateSubscriptionsTest {
     }
 
     @Test
-    public fun testTheIdentifierIsNeverPublished() {
-        listOf(
-            State.Subscriptions.Loading("sub"),
-            State.Subscriptions.Loaded("sub", snapshot),
-            State.Subscriptions.Error("sub", SubscriptionsError.FAILED)
-        ).forEach {
+    public fun testTheSceneJsonHasNeitherTheTypeNorTheIdentifier() {
+        allStatuses.forEach {
+            assertFalse(json(it).optMap().containsKey("type"))
             assertFalse(json(it).optMap().containsKey("identifier"))
         }
     }
 
     @Test
-    public fun testASavedCopyIsNotRestored() {
-        assertThrows(JsonException::class.java) {
-            State.fromJson(json(State.Subscriptions.Loaded("sub", snapshot)))
+    public fun testTheSavedFormHasOnlyTheTypeAndTheIdentifier() {
+        allStatuses.forEach {
+            assertEquals(
+                jsonMapOf("type" to "subscriptions", "identifier" to "sub").toJsonValue(),
+                saved(it)
+            )
+        }
+    }
+
+    @Test
+    public fun testASavedCopyIsAlwaysRestoredAsLoading() {
+        allStatuses.forEach {
+            assertEquals(State.Subscriptions.Loading("sub"), State.fromJson(saved(it)))
         }
     }
 

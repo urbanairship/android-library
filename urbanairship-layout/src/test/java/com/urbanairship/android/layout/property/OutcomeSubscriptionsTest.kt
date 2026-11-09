@@ -60,20 +60,20 @@ public class OutcomeSubscriptionsTest {
     }
 
     @Test
-    public fun testRefreshNeedsNothingElse() {
-        val outcome = parseSubscriptions("""{ "type": "subscriptions", "identifier": "o-1", "command": "refresh" }""")
+    public fun testRefetchNeedsNothingElse() {
+        val outcome = parseSubscriptions("""{ "type": "subscriptions", "identifier": "o-1", "command": "refetch" }""")
 
-        assertEquals(Command.Refresh, outcome.command)
+        assertEquals(Command.Refetch, outcome.command)
     }
 
     @Test
-    public fun testRefreshIgnoresAListItIsGiven() {
+    public fun testRefetchIgnoresAListItIsGiven() {
         val outcome = parseSubscriptions(
-            """{ "type": "subscriptions", "identifier": "o-1", "command": "refresh",
+            """{ "type": "subscriptions", "identifier": "o-1", "command": "refetch",
                 "subscription_type": "nonsense", "subscription_id": "alerts" }"""
         )
 
-        assertEquals(Command.Refresh, outcome.command)
+        assertEquals(Command.Refetch, outcome.command)
     }
 
     @Test
@@ -90,6 +90,8 @@ public class OutcomeSubscriptionsTest {
     @Test
     public fun testStructuralProblemsFailToDecode() {
         listOf(
+            // The command was renamed, so the old value is an unknown command.
+            """{ "type": "subscriptions", "identifier": "o", "command": "refresh" }""",
             // Unknown command.
             """{ "type": "subscriptions", "identifier": "o", "command": "toggle_all", "subscription_type": "channel", "subscription_id": "a" }""",
             // Missing command.
@@ -103,7 +105,7 @@ public class OutcomeSubscriptionsTest {
             // A contact list without scopes.
             """{ "type": "subscriptions", "identifier": "o", "command": "subscribe", "subscription_type": "contact", "subscription_id": "a" }""",
             // Missing identifier.
-            """{ "type": "subscriptions", "command": "refresh" }"""
+            """{ "type": "subscriptions", "command": "refetch" }"""
         ).forEach { json ->
             assertThrows(json, JsonException::class.java) { parse(json) }
         }

@@ -90,7 +90,7 @@ internal data class ThomasState(
 
                 subscriptions?.let { state ->
                     put(SUBSCRIPTIONS, jsonMapOf(
-                        CURRENT to state
+                        CURRENT to state.toSceneJson()
                     ).toJsonValue())
                 }
 

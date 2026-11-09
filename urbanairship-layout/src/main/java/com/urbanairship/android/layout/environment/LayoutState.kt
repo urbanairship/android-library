@@ -1102,8 +1102,12 @@ internal sealed class State(val type: Type): JsonSerializable {
     }
 
     /**
-     * What a `subscriptions_controller` knows. The JSON is what a scene reads at
-     * `$subscriptions.current`, so it carries no identifier and a saved copy is not restored.
+     * What a `subscriptions_controller` knows.
+     *
+     * [toJsonValue] is the saved form, and it keeps only what restoring needs: the type, to find
+     * the state again, and the identifier. A saved copy is always restored as [Loading], never as
+     * the loaded or error state it was saved in, so a restored scene reloads instead of showing
+     * stale subscriptions. What a scene reads at `$subscriptions.current` is [toSceneJson].
      */
     internal sealed class Subscriptions(open val identifier: String) : State(Type.SUBSCRIPTIONS) {
         data class Loading(override val identifier: String) : Subscriptions(identifier)
@@ -1119,22 +1123,30 @@ internal sealed class State(val type: Type): JsonSerializable {
         ) : Subscriptions(identifier)
 
         @Throws(JsonException::class)
-        override fun toJsonValue(): JsonValue = when (this) {
+        override fun toJsonValue(): JsonValue = jsonMapOf(
+            TYPE to type,
+            IDENTIFIER to identifier
+        ).toJsonValue()
+
+        /**
+         * What a scene reads at `$subscriptions.current`. It has the status and what comes with
+         * it, and neither the type nor the identifier.
+         */
+        @Throws(JsonException::class)
+        fun toSceneJson(): JsonValue = when (this) {
             is Loading -> jsonMapOf(
-                IDENTIFIER to identifier,
                 STATUS to LOADING
             )
             is Loaded -> jsonMapOf(
-                IDENTIFIER to identifier,
                 STATUS to LOADED,
                 CHANNEL_SUBSCRIPTIONS to snapshot.channelSubscriptions.sorted(),
                 CONTACT_SUBSCRIPTIONS to snapshot.contactSubscriptions.mapValues { (_, scopes) ->
                     scopes.map { it.toString() }.sorted()
                 },
-                EDITABLE_SUBSCRIPTION_TYPES to snapshot.editableTypes.map { it.jsonValue }.sorted()
+                EDITABLE_SUBSCRIPTION_TYPES to snapshot.editableTypes.map { it.jsonValue }.sorted(),
+                REFRESHABLE_SUBSCRIPTION_TYPES to snapshot.refreshableTypes.map { it.jsonValue }.sorted()
             )
             is Error -> jsonMapOf(
-                IDENTIFIER to identifier,
                 STATUS to ERROR,
                 ERROR to jsonMapOf(TYPE to error.jsonValue)
             )
@@ -1150,6 +1162,7 @@ internal sealed class State(val type: Type): JsonSerializable {
             private const val CHANNEL_SUBSCRIPTIONS = "channel_subscriptions"
             private const val CONTACT_SUBSCRIPTIONS = "contact_subscriptions"
             private const val EDITABLE_SUBSCRIPTION_TYPES = "editable_subscription_types"
+            private const val REFRESHABLE_SUBSCRIPTION_TYPES = "refreshable_subscription_types"
 
             @Throws(JsonException::class)
             fun fromJson(json: JsonValue): Subscriptions = Subscriptions.Loading(

@@ -154,8 +154,8 @@ internal open class ThomasOutcomeProcessor(
             return
         }
 
-        if (outcome.command is Outcome.Subscriptions.Command.Refresh) {
-            broadcast(LayoutEvent.SubscriptionsRefresh(state.identifier))
+        if (outcome.command is Outcome.Subscriptions.Command.Refetch) {
+            broadcast(LayoutEvent.SubscriptionsRefetch(state.identifier))
             return
         }
 

@@ -22,11 +22,20 @@ internal enum class SubscriptionsListType(val jsonValue: String) {
     }
 }
 
-/** Everything the user is subscribed to, and what the privacy settings let them change. */
+/** Everything the user is subscribed to, and what they are allowed to change. */
 internal data class SubscriptionsSnapshot(
     val channelSubscriptions: Set<String> = emptySet(),
     val contactSubscriptions: Map<String, Set<Scope>> = emptyMap(),
-    val editableTypes: Set<SubscriptionsListType> = SubscriptionsListType.entries.toSet()
+    /**
+     * The kinds of list the privacy settings let the user change, less [refreshableTypes]. An edit
+     * to any other kind is not applied.
+     */
+    val editableTypes: Set<SubscriptionsListType> = SubscriptionsListType.entries.toSet(),
+    /**
+     * The kinds of list that failed to load, so their subscriptions above are empty and unknown,
+     * and that loading again could recover. A kind in here is not in [editableTypes].
+     */
+    val refreshableTypes: Set<SubscriptionsListType> = emptySet()
 )
 
 /** A subscribe or unsubscribe of one subscription list. */

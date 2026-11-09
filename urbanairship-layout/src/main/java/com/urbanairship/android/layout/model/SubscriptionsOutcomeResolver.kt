@@ -15,13 +15,13 @@ internal object SubscriptionsOutcomeResolver {
     /**
      * Resolves `subscribe`, `unsubscribe` and `toggle` against what the user is subscribed to.
      *
-     * @return The edit to apply, or `null` when there is nothing to do: the command is `refresh`,
+     * @return The edit to apply, or `null` when there is nothing to do: the command is `refetch`,
      * the outcome has a bad value, or its kind of list is not editable.
      */
     fun resolve(outcome: Outcome.Subscriptions, snapshot: SubscriptionsSnapshot): SubscriptionsEdit? {
         val command = outcome.command
         val target = when (command) {
-            Command.Refresh -> return null
+            Command.Refetch -> return null
             is Command.Subscribe -> command.target
             is Command.Unsubscribe -> command.target
             is Command.Toggle -> command.target
@@ -47,7 +47,7 @@ internal object SubscriptionsOutcomeResolver {
             is Command.Unsubscribe -> false
             is Command.Toggle -> !isSubscribed(target, snapshot)
             // Already returned above.
-            Command.Refresh -> return null
+            Command.Refetch -> return null
         }
 
         return when (target) {

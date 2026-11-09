@@ -92,9 +92,9 @@ public class SubscriptionsControllerTest {
         testScope.runCurrent()
     }
 
-    private fun refreshEvent(identifier: String) {
+    private fun refetchEvent(identifier: String) {
         testScope.runCurrent()
-        testScope.launch { events.emit(LayoutEvent.SubscriptionsRefresh(identifier)) }
+        testScope.launch { events.emit(LayoutEvent.SubscriptionsRefetch(identifier)) }
         testScope.runCurrent()
     }
 
@@ -168,12 +168,12 @@ public class SubscriptionsControllerTest {
     }
 
     @Test
-    public fun testRefreshRestartsAStreamThatFailed() {
+    public fun testRefetchRestartsAStreamThatFailed() {
         createView()
         provider.streams[0].trySend(Result.failure(SubscriptionsException(SubscriptionsError.FAILED)))
         testScope.runCurrent()
 
-        refreshEvent("sub")
+        refetchEvent("sub")
 
         assertEquals(2, provider.streams.size)
         assertEquals(State.Subscriptions.Loading("sub"), state.changes.value)
@@ -184,26 +184,26 @@ public class SubscriptionsControllerTest {
     }
 
     @Test
-    public fun testRefreshDoesNothingWhileAStreamIsActive() {
+    public fun testRefetchDoesNothingWhileAStreamIsActive() {
         createView()
-        refreshEvent("sub")
+        refetchEvent("sub")
         assertEquals(1, provider.streams.size)
 
         provider.streams[0].trySend(Result.success(snapshot))
         testScope.runCurrent()
-        refreshEvent("sub")
+        refetchEvent("sub")
 
         assertEquals(1, provider.streams.size)
         assertEquals(State.Subscriptions.Loaded("sub", snapshot), state.changes.value)
     }
 
     @Test
-    public fun testRefreshForAnotherControllerIsIgnored() {
+    public fun testRefetchForAnotherControllerIsIgnored() {
         createView()
         provider.streams[0].trySend(Result.failure(SubscriptionsException(SubscriptionsError.FAILED)))
         testScope.runCurrent()
 
-        refreshEvent("other")
+        refetchEvent("other")
 
         assertEquals(1, provider.streams.size)
         assertEquals(State.Subscriptions.Error("sub", SubscriptionsError.FAILED), state.changes.value)

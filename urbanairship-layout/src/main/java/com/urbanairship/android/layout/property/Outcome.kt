@@ -323,7 +323,7 @@ internal sealed class Outcome : Identifiable {
     }
 
     /**
-     * Changes or refreshes the nearest `subscriptions_controller`'s subscriptions.
+     * Changes the subscriptions of the nearest `subscriptions_controller`.
      */
     data class Subscriptions(
         override val identifier: String,
@@ -332,8 +332,8 @@ internal sealed class Outcome : Identifiable {
         override val type = Type.SUBSCRIPTIONS
 
         sealed class Command {
-            /** Loads again, which only has an effect after a failure. */
-            data object Refresh : Command()
+            /** Loads again after a failure. It does nothing in any other status. */
+            data object Refetch : Command()
             data class Subscribe(val target: Target) : Command()
             data class Unsubscribe(val target: Target) : Command()
 
@@ -379,7 +379,7 @@ internal sealed class Outcome : Identifiable {
                 val identifier: String = content.requireField("identifier")
 
                 val command = when(CommandType.from(content.require("command"))) {
-                    CommandType.REFRESH -> Command.Refresh
+                    CommandType.REFETCH -> Command.Refetch
                     CommandType.SUBSCRIBE -> Command.Subscribe(Target.from(content))
                     CommandType.UNSUBSCRIBE -> Command.Unsubscribe(Target.from(content))
                     CommandType.TOGGLE -> Command.Toggle(Target.from(content))
@@ -390,7 +390,7 @@ internal sealed class Outcome : Identifiable {
         }
 
         private enum class CommandType(val json: String) {
-            REFRESH("refresh"),
+            REFETCH("refetch"),
             SUBSCRIBE("subscribe"),
             UNSUBSCRIBE("unsubscribe"),
             TOGGLE("toggle");

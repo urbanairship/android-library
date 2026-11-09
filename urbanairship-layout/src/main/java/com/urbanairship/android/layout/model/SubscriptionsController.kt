@@ -26,10 +26,12 @@ import kotlinx.coroutines.launch
  * Loads the user's subscription lists and publishes them, as `$subscriptions.current`, for the
  * views inside it.
  *
- * Loading starts when the view is created, and again when a `refresh` outcome names this
- * controller. It does nothing while a stream is active, so a view that is created again, such as
- * a pager page returning, does not start a second one. A stream that threw, or ended, is no
- * longer active, so it can be started again.
+ * Loading starts when the view is created. It does nothing while a stream is active, so a view
+ * that is created again, such as a pager page returning, does not start a second one. A stream
+ * that threw, or ended, is no longer active, so it can be started again, which a `refetch`
+ * outcome that names this controller does while the status is `error`. In any other status a
+ * `refetch` does nothing: a loaded state follows its stream, and a first load still in flight is
+ * not stuck.
  */
 internal class SubscriptionsController(
     viewInfo: SubscriptionsControllerInfo,
@@ -48,9 +50,9 @@ internal class SubscriptionsController(
 
     init {
         environment.layoutEvents
-            .filterIsInstance<LayoutEvent.SubscriptionsRefresh>()
+            .filterIsInstance<LayoutEvent.SubscriptionsRefetch>()
             .filter { it.identifier == identifier }
-            .onEach { refresh() }
+            .onEach { refetch() }
             .launchIn(modelScope)
     }
 
@@ -63,12 +65,21 @@ internal class SubscriptionsController(
         viewEnvironment: ViewEnvironment,
         itemProperties: ItemProperties?
     ): View {
-        refresh()
+        load()
         return view.createView(context, viewEnvironment, itemProperties)
     }
 
+    /** Tries to load again after a failure. Does nothing in any other status. */
+    fun refetch() {
+        if (subscriptionsState.changes.value !is State.Subscriptions.Error) {
+            UALog.v { "Ignoring subscriptions refetch, subscriptions are not in error" }
+            return
+        }
+        load()
+    }
+
     /** Starts loading unless a stream is already active, including a first load still in flight. */
-    fun refresh() {
+    fun load() {
         if (stream?.isActive == true) return
 
         subscriptionsState.update { State.Subscriptions.Loading(identifier) }

@@ -74,8 +74,8 @@ public class SubscriptionsOutcomeResolverTest {
     }
 
     @Test
-    public fun testRefreshHasNoEdit() {
-        assertNull(resolve(Command.Refresh))
+    public fun testRefetchHasNoEdit() {
+        assertNull(resolve(Command.Refetch))
     }
 
     @Test
