@@ -11,6 +11,8 @@ import com.urbanairship.android.layout.environment.SharedState
 import com.urbanairship.android.layout.environment.State
 import com.urbanairship.android.layout.environment.SubscriptionsError
 import com.urbanairship.android.layout.environment.SubscriptionsException
+import com.urbanairship.android.layout.environment.SubscriptionsListType
+import com.urbanairship.android.layout.environment.SubscriptionsUpdates
 import com.urbanairship.android.layout.environment.ViewEnvironment
 import com.urbanairship.android.layout.info.SubscriptionsControllerInfo
 import com.urbanairship.android.layout.property.Direction
@@ -28,10 +30,11 @@ import kotlinx.coroutines.launch
  *
  * Loading starts when the view is created. It does nothing while a stream is active, so a view
  * that is created again, such as a pager page returning, does not start a second one. A stream
- * that threw, or ended, is no longer active, so it can be started again, which a `refetch`
- * outcome that names this controller does while the status is `error`. In any other status a
- * `refetch` does nothing: a loaded state follows its stream, and a first load still in flight is
- * not stuck.
+ * that threw, or ended, is no longer active, so it can be started again.
+ *
+ * A `refresh` outcome that names this controller acts on the status: in `error` it starts a new
+ * stream, whatever kinds it names; in `loading` it does nothing, since the first load is in
+ * flight; in `loaded` it asks this controller's own session to read the kinds again.
  */
 internal class SubscriptionsController(
     viewInfo: SubscriptionsControllerInfo,
@@ -48,11 +51,14 @@ internal class SubscriptionsController(
     private val identifier = viewInfo.identifier
     private var stream: Job? = null
 
+    /** The session of the active stream. A refresh reaches only this controller's. */
+    private var session: SubscriptionsUpdates? = null
+
     init {
         environment.layoutEvents
-            .filterIsInstance<LayoutEvent.SubscriptionsRefetch>()
+            .filterIsInstance<LayoutEvent.SubscriptionsRefresh>()
             .filter { it.identifier == identifier }
-            .onEach { refetch() }
+            .onEach { refresh(it.types) }
             .launchIn(modelScope)
     }
 
@@ -69,13 +75,23 @@ internal class SubscriptionsController(
         return view.createView(context, viewEnvironment, itemProperties)
     }
 
-    /** Tries to load again after a failure. Does nothing in any other status. */
-    fun refetch() {
-        if (subscriptionsState.changes.value !is State.Subscriptions.Error) {
-            UALog.v { "Ignoring subscriptions refetch, subscriptions are not in error" }
-            return
+    /**
+     * What a `refresh` outcome does. [types] is `null` for every kind of list.
+     */
+    fun refresh(types: Set<SubscriptionsListType>?) {
+        when (subscriptionsState.changes.value) {
+            is State.Subscriptions.Error -> load()
+            is State.Subscriptions.Loading ->
+                UALog.v { "Ignoring subscriptions refresh, the first load is in flight" }
+            is State.Subscriptions.Loaded -> {
+                val requested = types ?: SubscriptionsListType.entries.toSet()
+                if (requested.isEmpty()) {
+                    UALog.d { "Ignoring subscriptions refresh, it names no kind of list" }
+                    return
+                }
+                session?.refresh(requested)
+            }
         }
-        load()
     }
 
     /** Starts loading unless a stream is already active, including a first load still in flight. */
@@ -84,9 +100,12 @@ internal class SubscriptionsController(
 
         subscriptionsState.update { State.Subscriptions.Loading(identifier) }
 
+        val updates = environment.subscriptionsProvider.updates()
+        session = updates
+
         stream = modelScope.launch {
             val error = try {
-                environment.subscriptionsProvider.updates().collect { result ->
+                updates.snapshots.collect { result ->
                     // A failure throws, which ends the stream.
                     val snapshot = result.getOrThrow()
                     subscriptionsState.update { State.Subscriptions.Loaded(identifier, snapshot) }

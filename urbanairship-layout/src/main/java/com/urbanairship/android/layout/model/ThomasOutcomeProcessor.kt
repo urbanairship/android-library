@@ -154,8 +154,10 @@ internal open class ThomasOutcomeProcessor(
             return
         }
 
-        if (outcome.command is Outcome.Subscriptions.Command.Refetch) {
-            broadcast(LayoutEvent.SubscriptionsRefetch(state.identifier))
+        // The controller owns the stream, so it decides what a refresh does in each status.
+        val command = outcome.command
+        if (command is Outcome.Subscriptions.Command.Refresh) {
+            broadcast(LayoutEvent.SubscriptionsRefresh(state.identifier, command.types))
             return
         }
 

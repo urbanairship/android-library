@@ -3,20 +3,29 @@
 package com.urbanairship.android.layout.environment
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import app.cash.turbine.test
 import com.urbanairship.contacts.Scope
-import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertSame
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -24,529 +33,932 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 public class DefaultSubscriptionsProviderTest {
 
+    /** One kind of list: what a read returns, when it ends, and what following it emits. */
+    private class Source<T> {
+        var reads = 0
+        var ignoreCancellation = false
+
+        private val pending = mutableListOf<CompletableDeferred<Result<T>>>()
+
+        /** The core flow replays its latest value to whoever starts following it. */
+        val updates = MutableSharedFlow<Result<T>>(replay = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+        suspend fun fetch(): Result<T> {
+            reads++
+            val read = CompletableDeferred<Result<T>>()
+            pending += read
+            return if (ignoreCancellation) withContext(NonCancellable) { read.await() } else read.await()
+        }
+
+        /** Ends read number [index], the latest by default. [emit] also tells the core flow. */
+        fun finish(result: Result<T>, index: Int = pending.lastIndex, emit: Boolean = index == pending.lastIndex) {
+            pending[index].complete(result)
+            if (emit) result.onSuccess { updates.tryEmit(result) }
+        }
+
+        /** What the core emits when what it follows can no longer be read, such as a new contact. */
+        fun fail(error: Throwable = IllegalStateException("boom")) {
+            updates.tryEmit(Result.failure(error))
+        }
+
+        /** The lists change, as an edit does. */
+        fun change(value: T) {
+            updates.tryEmit(Result.success(value))
+        }
+    }
+
+    /** What one collector of a session saw. */
+    private class Seen {
+        lateinit var job: Job
+        val results = mutableListOf<Result<SubscriptionsSnapshot>>()
+        val snapshots get() = results.map { it.getOrThrow() }
+        val last get() = results.last().getOrThrow()
+        val count get() = results.size
+    }
+
     private val everything = SubscriptionsPrivacy(tagsAndAttributes = true, contacts = true)
     private val noContacts = SubscriptionsPrivacy(tagsAndAttributes = true, contacts = false)
-    private val privacy = MutableSharedFlow<SubscriptionsPrivacy>(replay = 1).also { it.tryEmit(everything) }
-    private val channelLists = MutableSharedFlow<Result<Set<String>>>(replay = 1)
-    private val contactLists = MutableSharedFlow<Result<Map<String, Set<Scope>>>>(replay = 1)
+    private val nothing = SubscriptionsPrivacy(tagsAndAttributes = false, contacts = false)
+
+    private val privacy = MutableSharedFlow<SubscriptionsPrivacy>(replay = 1)
     private val token = MutableStateFlow<String?>("alice")
+    private val channel = Source<Set<String>>()
+    private val contact = Source<Map<String, Set<Scope>>>()
 
     private var flying = true
     private var privacyReads = 0
-    private var channelReads = 0
-    private var contactReads = 0
     private val channelEdits = mutableListOf<SubscriptionsEdit.Channel>()
     private val contactEdits = mutableListOf<SubscriptionsEdit.Contact>()
 
-    private fun newProvider(
-        channel: () -> Flow<Result<Set<String>>> = { channelLists },
-        contact: () -> Flow<Result<Map<String, Set<Scope>>>> = { contactLists },
-        contactTimeout: Duration = 30.seconds
-    ) = DefaultSubscriptionsProvider(
+    private val alerts = setOf("alerts")
+    private val news = mapOf("news" to setOf(Scope.APP, Scope.SMS))
+    private val both = SubscriptionsListType.entries.toSet()
+    private val contactOnly = setOf(SubscriptionsListType.CONTACT)
+    private val channelOnly = setOf(SubscriptionsListType.CHANNEL)
+
+    private val failure = Result.failure<Nothing>(IllegalStateException("boom"))
+
+    private fun TestScope.newProvider(): DefaultSubscriptionsProvider = DefaultSubscriptionsProvider(
         isFlying = { flying },
         privacy = { privacyReads++; privacy },
-        channelLists = { channelReads++; channel() },
-        contactLists = { contactReads++; contact() },
+        channelLists = { channel.updates },
+        contactLists = { contact.updates },
+        fetchChannel = { channel.fetch() },
+        fetchContact = { contact.fetch() },
         refreshToken = { token },
-        contactTimeout = contactTimeout,
+        loadTimeout = 30.seconds,
+        readScope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler)),
         editChannel = { channelEdits += it },
         editContact = { contactEdits += it }
     )
 
-    private val provider = newProvider()
-
-    private val news = mapOf("news" to setOf(Scope.APP, Scope.SMS))
-    private val both = setOf(SubscriptionsListType.CHANNEL, SubscriptionsListType.CONTACT)
-    private val channelOnly = setOf(SubscriptionsListType.CHANNEL)
-    private val contactRefreshable = setOf(SubscriptionsListType.CONTACT)
-
-    private fun loadBoth() {
-        channelLists.tryEmit(Result.success(setOf("alerts")))
-        contactLists.tryEmit(Result.success(news))
+    private fun TestScope.collect(updates: SubscriptionsUpdates): Seen {
+        val seen = Seen()
+        seen.job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            updates.snapshots.collect { seen.results += it }
+        }
+        runCurrent()
+        return seen
     }
 
-    private fun setPrivacy(value: SubscriptionsPrivacy) {
-        privacy.tryEmit(value)
+    /** Starts a session with the privacy settings [initial], or unknown when `null`. */
+    private fun TestScope.begin(initial: SubscriptionsPrivacy? = everything): Pair<SubscriptionsUpdates, Seen> {
+        initial?.let { privacy.tryEmit(it) }
+        val session = newProvider().updates()
+        return session to collect(session)
     }
 
-    /** The snapshot a failed contact read gives: the channel lists, nothing for contacts. */
-    private fun contactFailed(channel: Set<String> = setOf("alerts")) = SubscriptionsSnapshot(
-        channelSubscriptions = channel,
-        contactSubscriptions = emptyMap(),
-        editableTypes = channelOnly,
-        refreshableTypes = contactRefreshable
-    )
+    private fun TestScope.loadBoth(): Pair<SubscriptionsUpdates, Seen> {
+        val started = begin()
+        channel.finish(Result.success(alerts))
+        contact.finish(Result.success(news))
+        runCurrent()
+        return started
+    }
+
+    private fun snapshot(
+        channel: ListState<Set<String>>,
+        contact: ListState<Map<String, Set<Scope>>>
+    ) = SubscriptionsSnapshot(channel, contact)
+
+    private val loading = SubscriptionsSnapshot()
+    private val loadedBoth = snapshot(ListState.Loaded(alerts), ListState.Loaded(news))
+    private val failed = ListState.Error(SubscriptionsListError.FAILED)
+    private val disabled = ListState.Error(SubscriptionsListError.PRIVACY_DISABLED)
+
+    // First snapshot and loading
+
+    @Test
+    public fun testTheFirstSnapshotHasBothKindsLoadingAndEachKindLoadsOnItsOwn(): Unit = runTest {
+        val (_, seen) = begin()
+
+        assertEquals(listOf(loading), seen.snapshots)
+
+        channel.finish(Result.success(alerts))
+        runCurrent()
+        assertEquals(snapshot(ListState.Loaded(alerts), ListState.Loading), seen.last)
+
+        contact.finish(Result.success(news))
+        runCurrent()
+        assertEquals(loadedBoth, seen.last)
+        assertEquals(3, seen.count)
+    }
+
+    @Test
+    public fun testTheContactLoadsFirstWithoutWaitingForTheChannel(): Unit = runTest {
+        val (_, seen) = begin()
+
+        contact.finish(Result.success(news))
+        runCurrent()
+
+        assertEquals(snapshot(ListState.Loading, ListState.Loaded(news)), seen.last)
+    }
 
     @Test
     public fun testNotFlyingIsUnavailableAndReadsNothing(): Unit = runTest {
         flying = false
+        val (session, seen) = begin(nothing)
 
-        provider.updates().test {
-            val error = awaitItem().exceptionOrNull() as SubscriptionsException
-            assertEquals(SubscriptionsError.UNAVAILABLE, error.error)
-            awaitComplete()
-        }
-
+        val error = seen.results.single().exceptionOrNull() as SubscriptionsException
+        assertEquals(SubscriptionsError.UNAVAILABLE, error.error)
+        assertTrue(seen.job.isCompleted)
         assertEquals(0, privacyReads)
-        assertEquals(0, channelReads)
-        assertEquals(0, contactReads)
+        assertEquals(0, channel.reads)
+        assertEquals(0, contact.reads)
+
+        // A refresh on that session does nothing.
+        session.refresh(both)
+        runCurrent()
+        assertEquals(1, seen.count)
+        assertEquals(0, channel.reads)
     }
 
-    @Test
-    public fun testTheFirstSnapshotWaitsForBothLists(): Unit = runTest {
-        provider.updates().test {
-            expectNoEvents()
-
-            channelLists.emit(Result.success(setOf("alerts")))
-            expectNoEvents()
-
-            contactLists.emit(Result.success(news))
-            assertEquals(
-                SubscriptionsSnapshot(
-                    channelSubscriptions = setOf("alerts"),
-                    contactSubscriptions = news,
-                    editableTypes = both
-                ),
-                awaitItem().getOrThrow()
-            )
-            expectNoEvents()
-        }
-    }
+    // One session, one collector
 
     @Test
-    public fun testEitherListEmittingGivesANewSnapshotFromTheLatestOfBoth(): Unit = runTest {
-        loadBoth()
+    public fun testASessionCanBeCollectedOnlyOnce(): Unit = runTest {
+        privacy.tryEmit(everything)
+        val session = newProvider().updates()
+        val first = collect(session)
 
-        provider.updates().test {
-            awaitItem()
-
-            channelLists.emit(Result.success(setOf("alerts", "promos")))
-            awaitItem().getOrThrow().let {
-                assertEquals(setOf("alerts", "promos"), it.channelSubscriptions)
-                assertEquals(news, it.contactSubscriptions)
-            }
-
-            contactLists.emit(Result.success(emptyMap()))
-            awaitItem().getOrThrow().let {
-                assertEquals(setOf("alerts", "promos"), it.channelSubscriptions)
-                assertEquals(emptyMap<String, Set<Scope>>(), it.contactSubscriptions)
+        var thrown: Throwable? = null
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            try {
+                session.snapshots.collect { }
+            } catch (e: IllegalStateException) {
+                thrown = e
             }
         }
-    }
+        runCurrent()
 
-    @Test
-    public fun testEditableTypesFollowThePrivacySettings(): Unit = runTest {
-        loadBoth()
+        assertTrue(thrown is IllegalStateException)
+        // The first collector is not disturbed.
+        assertTrue(first.job.isActive)
+        assertEquals(1, channel.reads)
+        channel.finish(Result.success(alerts))
+        runCurrent()
+        assertEquals(ListState.Loaded(alerts), first.last.channel)
 
-        provider.updates().test {
-            assertEquals(both, awaitItem().getOrThrow().editableTypes)
-
-            // Contacts off: contact lists are not read, so they are empty.
-            setPrivacy(noContacts)
-            awaitItem().getOrThrow().let {
-                assertEquals(channelOnly, it.editableTypes)
-                assertEquals(setOf("alerts"), it.channelSubscriptions)
-                assertEquals(emptyMap<String, Set<Scope>>(), it.contactSubscriptions)
-            }
-
-            // Tags and attributes off: neither can be read or changed.
-            setPrivacy(SubscriptionsPrivacy(tagsAndAttributes = false, contacts = true))
-            awaitItem().getOrThrow().let {
-                assertEquals(emptySet<SubscriptionsListType>(), it.editableTypes)
-                assertEquals(emptySet<String>(), it.channelSubscriptions)
-                assertEquals(emptyMap<String, Set<Scope>>(), it.contactSubscriptions)
-            }
-
-            // Back on: the lists come back from what the flows last said.
-            setPrivacy(everything)
-            awaitItem().getOrThrow().let {
-                assertEquals(setOf("alerts"), it.channelSubscriptions)
-                assertEquals(news, it.contactSubscriptions)
+        // A finished session cannot be collected again either.
+        first.job.cancel()
+        runCurrent()
+        var again: Throwable? = null
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            try {
+                session.snapshots.collect { }
+            } catch (e: IllegalStateException) {
+                again = e
             }
         }
+        runCurrent()
+        assertTrue(again is IllegalStateException)
     }
 
     @Test
-    public fun testAListThePrivacySettingsDoNotAllowIsEmptyWhateverTheFlowSays(): Unit = runTest {
-        setPrivacy(noContacts)
-        channelLists.tryEmit(Result.success(setOf("alerts")))
-        // Core reports a failed result when it may not read, rather than throwing.
-        contactLists.tryEmit(Result.failure(IllegalStateException("contacts are disabled")))
+    public fun testRefreshBeforeAnythingCollectsDoesNothing(): Unit = runTest {
+        privacy.tryEmit(everything)
+        val session = newProvider().updates()
 
-        provider.updates().test {
-            // Not allowed is not a failure, so nothing is refreshable and the read is not even made.
-            assertEquals(
-                SubscriptionsSnapshot(
-                    channelSubscriptions = setOf("alerts"),
-                    contactSubscriptions = emptyMap(),
-                    editableTypes = channelOnly,
-                    refreshableTypes = emptySet()
-                ),
-                awaitItem().getOrThrow()
-            )
-        }
-        assertEquals(0, contactReads)
+        session.refresh(both)
+        runCurrent()
+
+        assertEquals(0, channel.reads)
+        assertEquals(0, contact.reads)
+
+        // It is not remembered for when the collection starts.
+        val seen = collect(session)
+        assertEquals(1, channel.reads)
+        assertEquals(1, contact.reads)
+        assertEquals(listOf(loading), seen.snapshots)
     }
 
     @Test
-    public fun testNothingAllowedIsAnEmptySnapshotWithNothingEditable(): Unit = runTest {
-        setPrivacy(SubscriptionsPrivacy(tagsAndAttributes = false, contacts = false))
-        channelLists.tryEmit(Result.failure(IllegalStateException("disabled")))
-        contactLists.tryEmit(Result.failure(IllegalStateException("disabled")))
-
-        provider.updates().test {
-            assertEquals(
-                SubscriptionsSnapshot(emptySet(), emptyMap(), emptySet()),
-                awaitItem().getOrThrow()
-            )
+    public fun testASlowCollectorGetsTheLatestSnapshotAndNotTheOnesBetween(): Unit = runTest {
+        privacy.tryEmit(everything)
+        val session = newProvider().updates()
+        val slow = ArrayList<SubscriptionsSnapshot>()
+        backgroundScope.launch(StandardTestDispatcher(testScheduler)) {
+            session.snapshots.collect { slow += it.getOrThrow() }
         }
+        runCurrent()
+        assertEquals(listOf(loading), slow)
+
+        // The reads end and the lists change again before the collector runs.
+        channel.finish(Result.success(alerts))
+        contact.finish(Result.success(news))
+        channel.change(setOf("promos"))
+        runCurrent()
+
+        val latest = snapshot(ListState.Loaded(setOf("promos")), ListState.Loaded(news))
+        assertEquals(latest, slow.last())
+        // Both kinds loaded with the lists they were read with was a snapshot, but not one it took.
+        assertFalse(loadedBoth in slow)
+    }
+
+    // Failures
+
+    @Test
+    public fun testAFailedChannelReadIsAnErrorOfTheChannelOnly(): Unit = runTest {
+        val (_, seen) = begin()
+
+        channel.finish(failure)
+        contact.finish(Result.success(news))
+        runCurrent()
+
+        assertEquals(snapshot(failed, ListState.Loaded(news)), seen.last)
+        assertTrue(seen.job.isActive)
     }
 
     @Test
-    public fun testContactsOnWithoutTagsAndAttributesIsNotAFailureEither(): Unit = runTest {
-        setPrivacy(SubscriptionsPrivacy(tagsAndAttributes = false, contacts = true))
-        channelLists.tryEmit(Result.failure(IllegalStateException("disabled")))
-        contactLists.tryEmit(Result.failure(IllegalStateException("disabled")))
+    public fun testAFailedContactReadIsAnErrorOfTheContactOnly(): Unit = runTest {
+        val (_, seen) = begin()
 
-        provider.updates().test {
-            assertEquals(
-                SubscriptionsSnapshot(emptySet(), emptyMap(), emptySet(), emptySet()),
-                awaitItem().getOrThrow()
-            )
-        }
+        channel.finish(Result.success(alerts))
+        contact.finish(failure)
+        runCurrent()
+
+        assertEquals(snapshot(ListState.Loaded(alerts), failed), seen.last)
+        assertTrue(seen.job.isActive)
     }
 
     @Test
-    public fun testAFailedReadOfAListThatIsAllowedIsAFailure(): Unit = runTest {
-        val cause = IllegalStateException("offline")
-        channelLists.tryEmit(Result.failure(cause))
-        contactLists.tryEmit(Result.success(news))
+    public fun testBothKindsFailingKeepsTheStreamUp(): Unit = runTest {
+        val (_, seen) = begin()
 
-        provider.updates().test {
-            val error = awaitItem().exceptionOrNull() as SubscriptionsException
-            assertEquals(SubscriptionsError.FAILED, error.error)
-            assertSame(cause, error.cause)
-        }
-    }
+        channel.finish(failure)
+        contact.finish(failure)
+        runCurrent()
 
-    // Contact lists that fail to load
-
-    @Test
-    public fun testAFailedContactReadLoadsTheChannelListsAndMakesContactRefreshable(): Unit = runTest {
-        channelLists.tryEmit(Result.success(setOf("alerts")))
-        contactLists.tryEmit(Result.failure(IllegalStateException("offline")))
-
-        provider.updates().test {
-            assertEquals(contactFailed(), awaitItem().getOrThrow())
-            expectNoEvents()
-        }
+        assertEquals(snapshot(failed, failed), seen.last)
+        assertTrue(seen.results.all { it.isSuccess })
+        assertTrue(seen.job.isActive)
     }
 
     @Test
-    public fun testAContactReadThatNeverReturnsIsCutOffByTheLimit(): Unit = runTest {
-        channelLists.tryEmit(Result.success(setOf("alerts")))
+    public fun testAReadThatThrowsIsAFailure(): Unit = runTest {
+        val provider = DefaultSubscriptionsProvider(
+            isFlying = { true },
+            privacy = { privacy },
+            channelLists = { channel.updates },
+            contactLists = { contact.updates },
+            fetchChannel = { throw IllegalStateException("boom") },
+            fetchContact = { contact.fetch() },
+            refreshToken = { token },
+            readScope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        )
+        privacy.tryEmit(everything)
 
-        newProvider(contactTimeout = 30.seconds).updates().test {
-            expectNoEvents()
+        val seen = collect(provider.updates())
 
-            advanceTimeBy(29.seconds)
-            runCurrent()
-            expectNoEvents()
-
-            advanceTimeBy(2.seconds)
-            runCurrent()
-            assertEquals(contactFailed(), awaitItem().getOrThrow())
-        }
+        assertEquals(failed, seen.last.channel)
+        assertTrue(seen.job.isActive)
     }
 
     @Test
-    public fun testTheTimedOutContactReadIsCancelledNotWaitedFor(): Unit = runTest {
-        channelLists.tryEmit(Result.success(setOf("alerts")))
+    public fun testAChannelReadThatTakesTooLongIsFailed(): Unit = runTest {
+        val (_, seen) = begin()
+        contact.finish(Result.success(news))
+        runCurrent()
 
-        newProvider(contactTimeout = 5.seconds).updates().test {
-            runCurrent()
-            assertEquals(1, contactLists.subscriptionCount.value)
+        advanceTimeBy(29.seconds)
+        runCurrent()
+        assertEquals(snapshot(ListState.Loading, ListState.Loaded(news)), seen.last)
 
-            advanceTimeBy(6.seconds)
-            runCurrent()
-            awaitItem()
-
-            assertEquals(0, contactLists.subscriptionCount.value)
-        }
+        advanceTimeBy(2.seconds)
+        runCurrent()
+        assertEquals(snapshot(failed, ListState.Loaded(news)), seen.last)
+        assertTrue(seen.job.isActive)
     }
 
     @Test
-    public fun testCancellingDuringAContactReadEndsTheLoadWithNothing(): Unit = runTest {
-        channelLists.tryEmit(Result.success(setOf("alerts")))
+    public fun testAContactReadThatTakesTooLongIsFailed(): Unit = runTest {
+        val (_, seen) = begin()
+        channel.finish(Result.success(alerts))
+        runCurrent()
 
-        newProvider().updates().test {
-            runCurrent()
-            assertEquals(1, contactLists.subscriptionCount.value)
+        advanceTimeBy(31.seconds)
+        runCurrent()
 
-            cancel()
-            runCurrent()
-
-            assertEquals(0, contactLists.subscriptionCount.value)
-        }
+        assertEquals(snapshot(ListState.Loaded(alerts), failed), seen.last)
+        assertTrue(seen.job.isActive)
     }
 
     @Test
-    public fun testAFailedChannelReadFailsEvenWhenTheContactReadFailedToo(): Unit = runTest {
-        channelLists.tryEmit(Result.failure(IllegalStateException("offline")))
-        contactLists.tryEmit(Result.failure(IllegalStateException("offline")))
+    public fun testTheLimitDoesNotDependOnTheReadHonouringCancellation(): Unit = runTest {
+        contact.ignoreCancellation = true
+        val (_, seen) = begin()
+        channel.finish(Result.success(alerts))
+        runCurrent()
 
-        provider.updates().test {
-            val error = awaitItem().exceptionOrNull() as SubscriptionsException
-            assertEquals(SubscriptionsError.FAILED, error.error)
-        }
+        advanceTimeBy(31.seconds)
+        runCurrent()
+        assertEquals(snapshot(ListState.Loaded(alerts), failed), seen.last)
+
+        // It ends later, and nothing shows it.
+        val count = seen.count
+        contact.finish(Result.success(news), index = 0, emit = false)
+        runCurrent()
+        assertEquals(count, seen.count)
     }
 
     @Test
-    public fun testContactsEnabledLaterAndTheReadFailsUpdatesTheSnapshotWithoutEndingTheStream(): Unit = runTest {
-        setPrivacy(noContacts)
-        channelLists.tryEmit(Result.success(setOf("alerts")))
-        contactLists.tryEmit(Result.failure(IllegalStateException("offline")))
+    public fun testCancellingTheConsumerDuringAHungReadEndsTheLoadWithNothingMore(): Unit = runTest {
+        contact.ignoreCancellation = true
+        val (_, seen) = begin()
+        channel.finish(Result.success(alerts))
+        runCurrent()
+        val count = seen.count
 
-        provider.updates().test {
-            assertEquals(
-                SubscriptionsSnapshot(setOf("alerts"), emptyMap(), channelOnly, emptySet()),
-                awaitItem().getOrThrow()
-            )
+        seen.job.cancel()
+        runCurrent()
+        assertTrue(seen.job.isCancelled)
 
-            setPrivacy(everything)
-            assertEquals(contactFailed(), awaitItem().getOrThrow())
-            expectNoEvents()
-        }
+        advanceTimeBy(31.seconds)
+        runCurrent()
+        contact.finish(Result.success(news), index = 0, emit = false)
+        runCurrent()
+
+        assertEquals(count, seen.count)
+        assertTrue(seen.results.all { it.isSuccess })
+    }
+
+    // Privacy
+
+    @Test
+    public fun testPrivacyRules() {
+        assertEquals(emptySet<SubscriptionsListType>(), SubscriptionsPrivacy(false, false).allowedTypes)
+        assertEquals(emptySet<SubscriptionsListType>(), SubscriptionsPrivacy(tagsAndAttributes = false, contacts = true).allowedTypes)
+        assertEquals(channelOnly, SubscriptionsPrivacy(tagsAndAttributes = true, contacts = false).allowedTypes)
+        assertEquals(both, SubscriptionsPrivacy(tagsAndAttributes = true, contacts = true).allowedTypes)
     }
 
     @Test
-    public fun testAPrivacyChangeThatChangesNothingEmitsNothingAndContactsOffClearsRefreshable(): Unit = runTest {
-        channelLists.tryEmit(Result.success(setOf("alerts")))
-        contactLists.tryEmit(Result.failure(IllegalStateException("offline")))
+    public fun testFeaturesOffBlockBothKindsAndNothingIsRead(): Unit = runTest {
+        val (_, seen) = begin(nothing)
 
-        provider.updates().test {
-            assertEquals(contactFailed(), awaitItem().getOrThrow())
-
-            // The same settings again, and a contact read that is not repeated.
-            setPrivacy(everything)
-            expectNoEvents()
-            assertEquals(1, contactReads)
-
-            setPrivacy(noContacts)
-            assertEquals(
-                SubscriptionsSnapshot(setOf("alerts"), emptyMap(), channelOnly, emptySet()),
-                awaitItem().getOrThrow()
-            )
-        }
+        assertEquals(snapshot(disabled, disabled), seen.last)
+        assertEquals(0, channel.reads)
+        assertEquals(0, contact.reads)
     }
 
     @Test
-    public fun testContactsOffAndOnAgainReadsTheContactListsAgain(): Unit = runTest {
-        var attempt = 0
-        val contact = {
-            // The first read fails and the second does not.
-            flowOf(if (attempt++ == 0) Result.failure(IllegalStateException("offline")) else Result.success(news))
-        }
-        channelLists.tryEmit(Result.success(setOf("alerts")))
+    public fun testContactsOffBlocksOnlyTheContactAndItIsNeverRead(): Unit = runTest {
+        val (_, seen) = begin(noContacts)
 
-        newProvider(contact = contact).updates().test {
-            assertEquals(contactFailed(), awaitItem().getOrThrow())
+        channel.finish(Result.success(alerts))
+        runCurrent()
 
-            setPrivacy(noContacts)
-            awaitItem()
-
-            setPrivacy(everything)
-            assertEquals(
-                SubscriptionsSnapshot(setOf("alerts"), news, both, emptySet()),
-                awaitItem().getOrThrow()
-            )
-        }
+        assertEquals(snapshot(ListState.Loaded(alerts), disabled), seen.last)
+        assertEquals(0, contact.reads)
     }
 
     @Test
-    public fun testAFailedContactReadIsNotFollowedAnyMore(): Unit = runTest {
-        channelLists.tryEmit(Result.success(setOf("alerts")))
-        contactLists.tryEmit(Result.failure(IllegalStateException("offline")))
+    public fun testContactsTurnedOffWhileLoadedChangesOnlyTheContact(): Unit = runTest {
+        val (_, seen) = loadBoth()
 
-        provider.updates().test {
-            awaitItem()
+        privacy.tryEmit(noContacts)
+        runCurrent()
 
-            // Core retries a failed read in the background. The snapshot stays read-only.
-            contactLists.emit(Result.success(news))
-            expectNoEvents()
-            assertEquals(0, contactLists.subscriptionCount.value)
-        }
-    }
-
-    // The refresh token
-
-    private fun flowsPerRead(count: Int): List<MutableSharedFlow<Result<Set<String>>>> =
-        List(count) { MutableSharedFlow(replay = 1) }
-
-    @Test
-    public fun testANewTokenReadsEverythingAgainAndReplacesTheSnapshot(): Unit = runTest {
-        var lists = setOf("alerts")
-        contactLists.tryEmit(Result.success(news))
-        val provider = newProvider(channel = { flowOf(Result.success(lists)) })
-
-        provider.updates().test {
-            assertEquals(setOf("alerts"), awaitItem().getOrThrow().channelSubscriptions)
-            assertEquals(1, channelReads)
-
-            lists = setOf("promos")
-            token.value = "bob"
-            assertEquals(setOf("promos"), awaitItem().getOrThrow().channelSubscriptions)
-            assertEquals(2, channelReads)
-        }
+        assertEquals(snapshot(ListState.Loaded(alerts), disabled), seen.last)
+        assertEquals(1, channel.reads)
     }
 
     @Test
-    public fun testTheSameTokenDoesNotReadAgain(): Unit = runTest {
-        loadBoth()
+    public fun testContactsTurnedOnAgainAreReadAgainAndTheChannelIsNot(): Unit = runTest {
+        val (_, seen) = loadBoth()
+        privacy.tryEmit(noContacts)
+        runCurrent()
 
-        provider.updates().test {
-            awaitItem()
-            assertEquals(1, channelReads)
+        privacy.tryEmit(everything)
+        runCurrent()
+        assertEquals(snapshot(ListState.Loaded(alerts), ListState.Loading), seen.last)
 
-            token.value = "alice"
-            expectNoEvents()
-            assertEquals(1, channelReads)
-        }
+        contact.finish(Result.success(mapOf("news" to setOf(Scope.WEB))))
+        runCurrent()
+
+        assertEquals(snapshot(ListState.Loaded(alerts), ListState.Loaded(mapOf("news" to setOf(Scope.WEB)))), seen.last)
+        assertEquals(1, channel.reads)
+        assertEquals(2, contact.reads)
     }
 
     @Test
-    public fun testAReplacedSnapshotThatEqualsTheLastOneEmitsNothing(): Unit = runTest {
-        loadBoth()
+    public fun testContactsTurnedOnAndTheReadFailingIsAFailedKindNotAStreamError(): Unit = runTest {
+        val (_, seen) = begin(noContacts)
+        channel.finish(Result.success(alerts))
+        runCurrent()
 
-        provider.updates().test {
-            awaitItem()
+        privacy.tryEmit(everything)
+        runCurrent()
+        contact.finish(failure)
+        runCurrent()
 
-            token.value = "bob"
-            expectNoEvents()
-            assertEquals(2, channelReads)
-        }
+        assertEquals(snapshot(ListState.Loaded(alerts), failed), seen.last)
+        assertTrue(seen.results.all { it.isSuccess })
+        assertTrue(seen.job.isActive)
     }
 
     @Test
-    public fun testANullTokenCountsAsAToken(): Unit = runTest {
-        var lists = setOf("alerts")
-        contactLists.tryEmit(Result.success(news))
-        val provider = newProvider(channel = { flowOf(Result.success(lists)) })
+    public fun testTurningTagsAndAttributesOnReadsEveryKindItAllows(): Unit = runTest {
+        val (_, seen) = begin(nothing)
+        assertEquals(snapshot(disabled, disabled), seen.last)
 
-        provider.updates().test {
-            awaitItem()
+        privacy.tryEmit(everything)
+        runCurrent()
+        assertEquals(loading, seen.last)
+        assertEquals(1, channel.reads)
+        assertEquals(1, contact.reads)
 
-            lists = setOf("promos")
-            token.value = null
-            assertEquals(setOf("promos"), awaitItem().getOrThrow().channelSubscriptions)
-        }
+        channel.finish(Result.success(alerts))
+        contact.finish(Result.success(news))
+        runCurrent()
+        assertEquals(loadedBoth, seen.last)
     }
 
     @Test
-    public fun testTheTokenSeenAtStartIsTheBaselineSoNothingReadsAgain(): Unit = runTest {
+    public fun testAPrivacyChangeThatChangesNothingEmitsNothingAndReadsNothing(): Unit = runTest {
+        val (_, seen) = loadBoth()
+        val count = seen.count
+
+        privacy.tryEmit(everything)
+        runCurrent()
+
+        assertEquals(count, seen.count)
+        assertEquals(1, channel.reads)
+        assertEquals(1, contact.reads)
+    }
+
+    @Test
+    public fun testAFailedKindStaysFailedOnAPrivacyChangeThatLeavesItAllowed(): Unit = runTest {
+        val (_, seen) = begin()
+        channel.finish(failure)
+        contact.finish(Result.success(news))
+        runCurrent()
+        val count = seen.count
+
+        privacy.tryEmit(everything)
+        runCurrent()
+
+        assertEquals(count, seen.count)
+        assertEquals(snapshot(failed, ListState.Loaded(news)), seen.last)
+        assertEquals(1, channel.reads)
+    }
+
+    @Test
+    public fun testAKindTurnedOffWhileLoadingDropsWhatTheReadReturns(): Unit = runTest {
+        val (_, seen) = begin()
+        channel.finish(Result.success(alerts))
+        runCurrent()
+
+        privacy.tryEmit(noContacts)
+        runCurrent()
+        assertEquals(snapshot(ListState.Loaded(alerts), disabled), seen.last)
+
+        val count = seen.count
+        contact.finish(Result.success(news), index = 0, emit = false)
+        runCurrent()
+
+        assertEquals(count, seen.count)
+    }
+
+    // Refresh
+
+    @Test
+    public fun testRefreshReadsOnlyTheNamedKindAndTheOtherKeepsItsLists(): Unit = runTest {
+        val (session, seen) = loadBoth()
+
+        session.refresh(contactOnly)
+        runCurrent()
+
+        assertEquals(snapshot(ListState.Loaded(alerts), ListState.Loading), seen.last)
+        assertEquals(1, channel.reads)
+        assertEquals(2, contact.reads)
+
+        val newNews = mapOf("news" to setOf(Scope.APP))
+        contact.finish(Result.success(newNews))
+        runCurrent()
+
+        assertEquals(snapshot(ListState.Loaded(alerts), ListState.Loaded(newNews)), seen.last)
+    }
+
+    @Test
+    public fun testRefreshReadsBothKindsWhenListedTogether(): Unit = runTest {
+        val (session, seen) = loadBoth()
+
+        session.refresh(both)
+        runCurrent()
+
+        assertEquals(loading, seen.last)
+        assertEquals(2, channel.reads)
+        assertEquals(2, contact.reads)
+    }
+
+    @Test
+    public fun testRefreshOfAKindThatIsAlreadyBeingReadReadsOnce(): Unit = runTest {
+        val (session, _) = loadBoth()
+
+        session.refresh(contactOnly)
+        session.refresh(contactOnly)
+        runCurrent()
+
+        assertEquals(2, contact.reads)
+    }
+
+    @Test
+    public fun testRefreshOfAKindStillBeingReadForTheFirstTimeDoesNothing(): Unit = runTest {
+        val (session, seen) = begin()
+
+        session.refresh(both)
+        runCurrent()
+
+        assertEquals(1, channel.reads)
+        assertEquals(1, contact.reads)
+        assertEquals(1, seen.count)
+    }
+
+    @Test
+    public fun testRefreshReadsAFailedKindAgainAndItRecovers(): Unit = runTest {
+        val (session, seen) = begin()
+        channel.finish(failure)
+        contact.finish(Result.success(news))
+        runCurrent()
+
+        session.refresh(channelOnly)
+        runCurrent()
+        assertEquals(snapshot(ListState.Loading, ListState.Loaded(news)), seen.last)
+
+        channel.finish(Result.success(alerts))
+        runCurrent()
+        assertEquals(loadedBoth, seen.last)
+    }
+
+    @Test
+    public fun testAKindThatFailsAgainStaysInError(): Unit = runTest {
+        val (session, seen) = begin()
+        channel.finish(failure)
+        contact.finish(Result.success(news))
+        runCurrent()
+
+        session.refresh(channelOnly)
+        runCurrent()
+        channel.finish(failure)
+        runCurrent()
+
+        assertEquals(snapshot(failed, ListState.Loaded(news)), seen.last)
+        assertEquals(2, channel.reads)
+    }
+
+    @Test
+    public fun testRefreshLeavesAPrivacyDisabledKindAloneAndReadsTheAllowedOne(): Unit = runTest {
+        val (session, seen) = begin(noContacts)
+        channel.finish(Result.success(alerts))
+        runCurrent()
+
+        session.refresh(both)
+        runCurrent()
+
+        assertEquals(snapshot(ListState.Loading, disabled), seen.last)
+        assertEquals(2, channel.reads)
+        assertEquals(0, contact.reads)
+    }
+
+    @Test
+    public fun testRefreshBeforeThePrivacySettingsAreKnownDoesNothing(): Unit = runTest {
+        val (session, seen) = begin(initial = null)
+
+        session.refresh(both)
+        runCurrent()
+
+        assertEquals(0, channel.reads)
+        assertEquals(0, contact.reads)
+        assertEquals(listOf(loading), seen.snapshots)
+
+        privacy.tryEmit(everything)
+        runCurrent()
+        assertEquals(1, channel.reads)
+        assertEquals(1, contact.reads)
+    }
+
+    @Test
+    public fun testRefreshReachesOnlyItsOwnSession(): Unit = runTest {
+        privacy.tryEmit(everything)
+        val provider = newProvider()
+        val first = provider.updates()
+        val second = provider.updates()
+        val firstSeen = collect(first)
+        val secondSeen = collect(second)
+
+        // One read of each kind for each session.
+        channel.finish(Result.success(alerts), index = 0)
+        channel.finish(Result.success(alerts), index = 1)
+        contact.finish(Result.success(news), index = 0)
+        contact.finish(Result.success(news), index = 1)
+        runCurrent()
+        val secondCount = secondSeen.count
+        assertEquals(loadedBoth, firstSeen.last)
+        assertEquals(loadedBoth, secondSeen.last)
+
+        first.refresh(contactOnly)
+        runCurrent()
+
+        assertEquals(snapshot(ListState.Loaded(alerts), ListState.Loading), firstSeen.last)
+        assertEquals(secondCount, secondSeen.count)
+        assertEquals(loadedBoth, secondSeen.last)
+    }
+
+    @Test
+    public fun testRefreshAfterTheConsumerCancelledDoesNothing(): Unit = runTest {
+        val (session, seen) = loadBoth()
+        val count = seen.count
+
+        seen.job.cancel()
+        runCurrent()
+        session.refresh(both)
+        runCurrent()
+
+        assertEquals(count, seen.count)
+        assertEquals(1, channel.reads)
+        assertEquals(1, contact.reads)
+    }
+
+    // Edits
+
+    @Test
+    public fun testAnEditToEachKindGivesANewSnapshotAndTheLastEditWins(): Unit = runTest {
+        val (_, seen) = loadBoth()
+
+        channel.change(setOf("alerts", "promos"))
+        runCurrent()
+        assertEquals(snapshot(ListState.Loaded(setOf("alerts", "promos")), ListState.Loaded(news)), seen.last)
+
+        contact.change(emptyMap())
+        runCurrent()
+        assertEquals(snapshot(ListState.Loaded(setOf("alerts", "promos")), ListState.Loaded(emptyMap())), seen.last)
+
+        channel.change(setOf("alerts"))
+        channel.change(setOf("promos"))
+        runCurrent()
+        assertEquals(ListState.Loaded(setOf("promos")), seen.last.channel)
+    }
+
+    @Test
+    public fun testAnEditThatChangesNothingEmitsNothing(): Unit = runTest {
+        val (_, seen) = loadBoth()
+        val count = seen.count
+
+        channel.change(alerts)
+        contact.change(news)
+        runCurrent()
+
+        assertEquals(count, seen.count)
+    }
+
+    @Test
+    public fun testAnEditWhileAKindIsInErrorIsDroppedAndALaterRefreshReturnsWhatWasRead(): Unit = runTest {
+        val (session, seen) = begin()
+        channel.finish(failure)
+        contact.finish(Result.success(news))
+        runCurrent()
+        val count = seen.count
+
+        channel.change(setOf("promos"))
+        runCurrent()
+        assertEquals(count, seen.count)
+        assertEquals(failed, seen.last.channel)
+
+        session.refresh(channelOnly)
+        runCurrent()
+        channel.finish(Result.success(alerts))
+        runCurrent()
+
+        assertEquals(ListState.Loaded(alerts), seen.last.channel)
+    }
+
+    @Test
+    public fun testAnEditWhileAKindIsLoadingIsDroppedAndTheReadWins(): Unit = runTest {
+        val (session, seen) = loadBoth()
+
+        session.refresh(channelOnly)
+        runCurrent()
+        assertEquals(ListState.Loading, seen.last.channel)
+
+        channel.change(setOf("promos"))
+        runCurrent()
+        assertEquals(ListState.Loading, seen.last.channel)
+
+        channel.finish(Result.success(alerts))
+        runCurrent()
+        assertEquals(ListState.Loaded(alerts), seen.last.channel)
+    }
+
+    @Test
+    public fun testCancellingTheConsumerStopsFollowingEdits(): Unit = runTest {
+        val (_, seen) = loadBoth()
+        val count = seen.count
+
+        seen.job.cancel()
+        runCurrent()
+        channel.change(setOf("promos"))
+        contact.change(emptyMap())
+        runCurrent()
+
+        assertEquals(count, seen.count)
+    }
+
+    @Test
+    public fun testAFailureWhileFollowingALoadedKindIsAnErrorOfThatKindOnly(): Unit = runTest {
+        val (session, seen) = loadBoth()
+
+        contact.fail()
+        runCurrent()
+
+        assertEquals(snapshot(ListState.Loaded(alerts), failed), seen.last)
+        assertTrue(seen.results.all { it.isSuccess })
+        assertTrue(seen.job.isActive)
+
+        // It is no longer followed: an edit is dropped, and a refresh recovers it.
+        val count = seen.count
+        contact.change(emptyMap())
+        runCurrent()
+        assertEquals(count, seen.count)
+
+        session.refresh(contactOnly)
+        runCurrent()
+        contact.finish(Result.success(news))
+        runCurrent()
+        assertEquals(loadedBoth, seen.last)
+    }
+
+    @Test
+    public fun testAFollowedFlowThatThrowsIsAFailedKindNotACrash(): Unit = runTest {
+        privacy.tryEmit(everything)
+        val provider = DefaultSubscriptionsProvider(
+            isFlying = { true },
+            privacy = { privacy },
+            channelLists = { flow { throw IllegalStateException("boom") } },
+            contactLists = { contact.updates },
+            fetchChannel = { Result.success(alerts) },
+            fetchContact = { contact.fetch() },
+            refreshToken = { token },
+            readScope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        )
+
+        val seen = collect(provider.updates())
+
+        assertEquals(failed, seen.last.channel)
+        assertTrue(seen.job.isActive)
+    }
+
+    // The contact changing
+
+    @Test
+    public fun testANewTokenReadsOnlyTheContactListsAndTheChannelIsReadOnce(): Unit = runTest {
+        val (_, seen) = loadBoth()
+
+        token.value = "bob"
+        runCurrent()
+        assertEquals(snapshot(ListState.Loaded(alerts), ListState.Loading), seen.last)
+
+        val bobs = mapOf("bobs" to setOf(Scope.EMAIL))
+        contact.finish(Result.success(bobs))
+        runCurrent()
+
+        assertEquals(snapshot(ListState.Loaded(alerts), ListState.Loaded(bobs)), seen.last)
+        assertEquals(1, channel.reads)
+        assertEquals(2, contact.reads)
+    }
+
+    @Test
+    public fun testTheBaselineTokenAndTheSameTokenAgainDoNotReload(): Unit = runTest {
+        val (_, seen) = loadBoth()
+        val count = seen.count
+
+        token.value = "alice"
+        runCurrent()
+
+        assertEquals(count, seen.count)
+        assertEquals(1, contact.reads)
+    }
+
+    @Test
+    public fun testANullTokenIsATokenAndTheSameNullAgainDoesNothing(): Unit = runTest {
+        val (_, seen) = loadBoth()
+
         token.value = null
-        loadBoth()
+        runCurrent()
+        assertEquals(ListState.Loading, seen.last.contact)
+        assertEquals(2, contact.reads)
 
-        provider.updates().test {
-            awaitItem()
-            expectNoEvents()
-            assertEquals(1, channelReads)
-        }
+        contact.finish(Result.success(emptyMap()))
+        runCurrent()
+        val count = seen.count
+
+        token.value = null
+        runCurrent()
+        assertEquals(count, seen.count)
+        assertEquals(2, contact.reads)
     }
 
     @Test
-    public fun testATokenDuringTheFirstLoadReadsAgainAndOnlyTheLastReadIsShown(): Unit = runTest {
-        val flows = flowsPerRead(2)
-        contactLists.tryEmit(Result.success(news))
-        val provider = newProvider(channel = { flows[channelReads - 1] })
+    public fun testANewTokenWhileReadingRestartsTheReadAndTheOldResultIsNeverShown(): Unit = runTest {
+        val (_, seen) = begin()
+        channel.finish(Result.success(alerts))
+        runCurrent()
 
-        provider.updates().test {
-            expectNoEvents()
+        token.value = "bob"
+        runCurrent()
+        assertEquals(2, contact.reads)
 
-            token.value = "bob"
-            assertEquals(2, channelReads)
+        val old = mapOf("old" to setOf(Scope.APP))
+        val bobs = mapOf("bobs" to setOf(Scope.APP))
+        contact.finish(Result.success(old), index = 0, emit = false)
+        runCurrent()
+        assertEquals(ListState.Loading, seen.last.contact)
 
-            // The first read is dropped.
-            flows[0].emit(Result.success(setOf("stale")))
-            expectNoEvents()
+        contact.finish(Result.success(bobs), index = 1)
+        runCurrent()
 
-            flows[1].emit(Result.success(setOf("fresh")))
-            assertEquals(setOf("fresh"), awaitItem().getOrThrow().channelSubscriptions)
-            expectNoEvents()
-        }
+        assertEquals(ListState.Loaded(bobs), seen.last.contact)
+        assertFalse(seen.snapshots.any { it.contact == ListState.Loaded(old) })
     }
 
     @Test
-    public fun testANewerTokenSupersedesAReloadInFlight(): Unit = runTest {
-        val flows = flowsPerRead(3)
-        contactLists.tryEmit(Result.success(news))
-        val provider = newProvider(channel = { flows[channelReads - 1] })
+    public fun testANewTokenWhileContactsArePrivacyDisabledReadsNothing(): Unit = runTest {
+        val (_, seen) = begin(noContacts)
+        channel.finish(Result.success(alerts))
+        runCurrent()
+        val count = seen.count
 
-        provider.updates().test {
-            flows[0].emit(Result.success(setOf("a")))
-            awaitItem()
+        token.value = "bob"
+        runCurrent()
 
-            token.value = "bob"
-            token.value = "carol"
-            assertEquals(3, channelReads)
-            assertEquals(0, flows[1].subscriptionCount.value)
-
-            flows[1].emit(Result.success(setOf("bob's")))
-            expectNoEvents()
-
-            flows[2].emit(Result.success(setOf("carol's")))
-            assertEquals(setOf("carol's"), awaitItem().getOrThrow().channelSubscriptions)
-        }
+        assertEquals(0, contact.reads)
+        assertEquals(count, seen.count)
+        assertEquals(disabled, seen.last.contact)
     }
 
     @Test
-    public fun testAFailedReloadEndsInAFailure(): Unit = runTest {
-        val flows = flowsPerRead(2)
-        contactLists.tryEmit(Result.success(news))
-        val provider = newProvider(channel = { flows[channelReads - 1] })
+    public fun testANewTokenAfterAFailedContactReadClearsIt(): Unit = runTest {
+        val (_, seen) = begin()
+        channel.finish(Result.success(alerts))
+        contact.finish(failure)
+        runCurrent()
+        assertEquals(failed, seen.last.contact)
 
-        provider.updates().test {
-            flows[0].emit(Result.success(setOf("a")))
-            awaitItem()
+        token.value = "bob"
+        runCurrent()
+        assertEquals(ListState.Loading, seen.last.contact)
 
-            token.value = "bob"
-            flows[1].emit(Result.failure(IllegalStateException("offline")))
-
-            val error = awaitItem().exceptionOrNull() as SubscriptionsException
-            assertEquals(SubscriptionsError.FAILED, error.error)
-        }
+        contact.finish(Result.success(news))
+        runCurrent()
+        assertEquals(ListState.Loaded(news), seen.last.contact)
     }
 
     @Test
-    public fun testAPrivacyChangeDuringAReloadIsReflectedInTheNewSnapshot(): Unit = runTest {
-        val flows = flowsPerRead(2)
-        contactLists.tryEmit(Result.success(news))
-        val provider = newProvider(channel = { flows[channelReads - 1] })
+    public fun testAFailedReadAfterANewTokenIsAnErrorOfTheContactNotOfTheStream(): Unit = runTest {
+        val (_, seen) = loadBoth()
 
-        provider.updates().test {
-            flows[0].emit(Result.success(setOf("a")))
-            awaitItem()
+        token.value = "bob"
+        runCurrent()
+        contact.finish(failure)
+        runCurrent()
 
-            token.value = "bob"
-            setPrivacy(noContacts)
-            flows[1].emit(Result.success(setOf("b")))
-
-            assertEquals(
-                SubscriptionsSnapshot(setOf("b"), emptyMap(), channelOnly, emptySet()),
-                awaitItem().getOrThrow()
-            )
-        }
+        assertEquals(snapshot(ListState.Loaded(alerts), failed), seen.last)
+        assertTrue(seen.results.all { it.isSuccess })
+        assertTrue(seen.job.isActive)
     }
 
+    // Edits go to the SDK
+
     @Test
-    public fun testApplyGoesToTheEditorForTheKindOfList() {
-        val channel = SubscriptionsEdit.Channel("alerts", subscribe = false)
-        val contact = SubscriptionsEdit.Contact("news", setOf("app"), subscribe = true)
+    public fun testApplyEditsTheChannelOrTheContact(): Unit = runTest {
+        val provider = newProvider()
+        val channelEdit = SubscriptionsEdit.Channel("alerts", subscribe = true)
+        val contactEdit = SubscriptionsEdit.Contact("news", setOf("app", "fax"), subscribe = false)
 
-        provider.apply(channel)
-        provider.apply(contact)
+        provider.apply(channelEdit)
+        provider.apply(contactEdit)
 
-        assertEquals(listOf(channel), channelEdits)
-        assertEquals(listOf(contact), contactEdits)
+        assertEquals(listOf(channelEdit), channelEdits)
+        assertEquals(listOf(contactEdit), contactEdits)
     }
 }

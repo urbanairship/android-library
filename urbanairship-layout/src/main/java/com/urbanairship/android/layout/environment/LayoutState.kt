@@ -1134,21 +1134,33 @@ internal sealed class State(val type: Type): JsonSerializable {
          */
         @Throws(JsonException::class)
         fun toSceneJson(): JsonValue = when (this) {
-            is Loading -> jsonMapOf(
-                STATUS to LOADING
-            )
+            is Loading -> jsonMapOf(STATUS to LOADING)
             is Loaded -> jsonMapOf(
                 STATUS to LOADED,
-                CHANNEL_SUBSCRIPTIONS to snapshot.channelSubscriptions.sorted(),
-                CONTACT_SUBSCRIPTIONS to snapshot.contactSubscriptions.mapValues { (_, scopes) ->
-                    scopes.map { it.toString() }.sorted()
-                },
-                EDITABLE_SUBSCRIPTION_TYPES to snapshot.editableTypes.map { it.jsonValue }.sorted(),
-                REFRESHABLE_SUBSCRIPTION_TYPES to snapshot.refreshableTypes.map { it.jsonValue }.sorted()
+                CHANNEL to kindJson(snapshot.channel) { lists -> lists.sorted() },
+                CONTACT to kindJson(snapshot.contact) { lists ->
+                    lists.mapValues { (_, scopes) -> scopes.map { it.toString() }.sorted() }
+                }
             )
             is Error -> jsonMapOf(
                 STATUS to ERROR,
                 ERROR to jsonMapOf(TYPE to error.jsonValue)
+            )
+        }.toJsonValue()
+
+        /**
+         * One kind of list. `subscriptions` is there only while the kind is loaded, so a scene never
+         * reads an unknown list as unsubscribed.
+         */
+        private fun <T> kindJson(state: ListState<T>, subscriptions: (T) -> Any): JsonValue = when (state) {
+            is ListState.Loading -> jsonMapOf(STATUS to LOADING)
+            is ListState.Loaded -> jsonMapOf(
+                STATUS to LOADED,
+                SUBSCRIPTIONS to subscriptions(state.lists)
+            )
+            is ListState.Error -> jsonMapOf(
+                STATUS to ERROR,
+                ERROR to jsonMapOf(TYPE to state.error.jsonValue)
             )
         }.toJsonValue()
 
@@ -1159,10 +1171,9 @@ internal sealed class State(val type: Type): JsonSerializable {
             private const val LOADED = "loaded"
             private const val ERROR = "error"
             private const val TYPE = "type"
-            private const val CHANNEL_SUBSCRIPTIONS = "channel_subscriptions"
-            private const val CONTACT_SUBSCRIPTIONS = "contact_subscriptions"
-            private const val EDITABLE_SUBSCRIPTION_TYPES = "editable_subscription_types"
-            private const val REFRESHABLE_SUBSCRIPTION_TYPES = "refreshable_subscription_types"
+            private const val CHANNEL = "channel"
+            private const val CONTACT = "contact"
+            private const val SUBSCRIPTIONS = "subscriptions"
 
             @Throws(JsonException::class)
             fun fromJson(json: JsonValue): Subscriptions = Subscriptions.Loading(

@@ -10,10 +10,13 @@ import com.urbanairship.android.layout.environment.ModelEnvironment
 import com.urbanairship.android.layout.environment.SharedState
 import com.urbanairship.android.layout.environment.State
 import com.urbanairship.android.layout.environment.SubscriptionsEdit
+import com.urbanairship.android.layout.environment.ListState
 import com.urbanairship.android.layout.environment.SubscriptionsError
+import com.urbanairship.android.layout.environment.SubscriptionsListError
 import com.urbanairship.android.layout.environment.SubscriptionsListType
 import com.urbanairship.android.layout.environment.SubscriptionsProvider
 import com.urbanairship.android.layout.environment.SubscriptionsSnapshot
+import com.urbanairship.android.layout.environment.SubscriptionsUpdates
 import com.urbanairship.android.layout.property.Outcome
 import com.urbanairship.android.layout.property.Outcome.Subscriptions.Command
 import com.urbanairship.android.layout.property.Outcome.Subscriptions.Target
@@ -33,13 +36,19 @@ public class SubscriptionsOutcomeProcessingTest {
 
     private class RecordingProvider : SubscriptionsProvider {
         val applied = mutableListOf<SubscriptionsEdit>()
-        override fun updates(): Flow<Result<SubscriptionsSnapshot>> = emptyFlow()
+        override fun updates(): SubscriptionsUpdates = object : SubscriptionsUpdates {
+            override val snapshots: Flow<Result<SubscriptionsSnapshot>> = emptyFlow()
+            override fun refresh(types: Set<SubscriptionsListType>) {}
+        }
         override fun apply(edit: SubscriptionsEdit) { applied += edit }
     }
 
     private val provider = RecordingProvider()
     private val broadcasts = mutableListOf<LayoutEvent>()
-    private val snapshot = SubscriptionsSnapshot(channelSubscriptions = setOf("alerts"))
+    private val snapshot = SubscriptionsSnapshot(
+        channel = ListState.Loaded(setOf("alerts")),
+        contact = ListState.Loaded(emptyMap())
+    )
 
     private val eventHandler: LayoutEventHandler = mockk {
         coEvery { broadcast(any()) } coAnswers { broadcasts += firstArg<LayoutEvent>() }
@@ -94,30 +103,55 @@ public class SubscriptionsOutcomeProcessingTest {
     }
 
     @Test
-    public fun testAKindOfListThatIsNotEditableIsNotApplied(): Unit = runTest {
-        val channelOnly = snapshot.copy(editableTypes = setOf(SubscriptionsListType.CHANNEL))
+    public fun testAKindThatIsNotLoadedIsNotEditedButTheOtherIs(): Unit = runTest {
+        listOf(
+            ListState.Loading,
+            ListState.Error(SubscriptionsListError.FAILED),
+            ListState.Error(SubscriptionsListError.PRIVACY_DISABLED)
+        ).forEach { state ->
+            provider.applied.clear()
 
-        processor(loaded(channelOnly)).process(
-            listOf(
-                outcome(Command.Subscribe(Target.Contact("news", setOf("app")))),
-                outcome(Command.Subscribe(Target.Channel("promos")))
+            processor(loaded(snapshot.copy(contact = state))).process(
+                listOf(
+                    outcome(Command.Subscribe(Target.Contact("news", setOf("app")))),
+                    outcome(Command.Subscribe(Target.Channel("promos")))
+                )
             )
-        )
 
-        assertEquals(listOf<SubscriptionsEdit>(SubscriptionsEdit.Channel("promos", true)), provider.applied)
+            assertEquals(listOf<SubscriptionsEdit>(SubscriptionsEdit.Channel("promos", true)), provider.applied)
+        }
     }
 
     @Test
-    public fun testRefetchAsksTheNearestControllerToLoadAgainWhateverItsStatus(): Unit = runTest {
+    public fun testNothingIsEditedWhileTheRootIsNotLoaded(): Unit = runTest {
+        listOf(
+            State.Subscriptions.Loading("sub"),
+            State.Subscriptions.Error("sub", SubscriptionsError.UNAVAILABLE)
+        ).forEach {
+            processor(it).process(listOf(outcome(Command.Toggle(Target.Channel("alerts")))))
+        }
+
+        assertTrue(provider.applied.isEmpty())
+    }
+
+    @Test
+    public fun testRefreshAsksTheNearestControllerWhateverItsStatus(): Unit = runTest {
         listOf(
             State.Subscriptions.Loading("sub"),
             loaded(),
             State.Subscriptions.Error("sub", SubscriptionsError.FAILED)
         ).forEach {
-            processor(it).process(listOf(outcome(Command.Refetch)))
+            processor(it).process(listOf(outcome(Command.Refresh(null))))
         }
+        processor(loaded()).process(
+            listOf(outcome(Command.Refresh(setOf(SubscriptionsListType.CONTACT))))
+        )
 
-        assertEquals(List(3) { LayoutEvent.SubscriptionsRefetch("sub") }, broadcasts)
+        assertEquals(
+            List(3) { LayoutEvent.SubscriptionsRefresh("sub", null) } +
+                LayoutEvent.SubscriptionsRefresh("sub", setOf(SubscriptionsListType.CONTACT)),
+            broadcasts
+        )
         assertTrue(provider.applied.isEmpty())
     }
 
@@ -128,7 +162,7 @@ public class SubscriptionsOutcomeProcessingTest {
         processor(null).process(
             outcomes = listOf(
                 outcome(Command.Subscribe(Target.Channel("alerts"))),
-                outcome(Command.Refetch),
+                outcome(Command.Refresh(null)),
                 Outcome.Dismiss("d")
             ),
             handlerOutcome = { handled += it }

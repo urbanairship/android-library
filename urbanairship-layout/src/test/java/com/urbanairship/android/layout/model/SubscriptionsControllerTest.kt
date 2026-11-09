@@ -10,9 +10,12 @@ import com.urbanairship.android.layout.environment.SharedState
 import com.urbanairship.android.layout.environment.State
 import com.urbanairship.android.layout.environment.SubscriptionsEdit
 import com.urbanairship.android.layout.environment.SubscriptionsError
+import com.urbanairship.android.layout.environment.ListState
 import com.urbanairship.android.layout.environment.SubscriptionsException
+import com.urbanairship.android.layout.environment.SubscriptionsListType
 import com.urbanairship.android.layout.environment.SubscriptionsProvider
 import com.urbanairship.android.layout.environment.SubscriptionsSnapshot
+import com.urbanairship.android.layout.environment.SubscriptionsUpdates
 import com.urbanairship.android.layout.environment.ViewEnvironment
 import com.urbanairship.android.layout.info.SubscriptionsControllerInfo
 import io.mockk.every
@@ -45,19 +48,30 @@ public class SubscriptionsControllerTest {
     private val events = MutableSharedFlow<LayoutEvent>()
     private val mockView: AnyModel = mockk(relaxed = true)
 
-    /** Hands out a stream per `updates()` call that the test feeds and can end. */
-    private class FakeProvider : SubscriptionsProvider {
-        val streams = mutableListOf<Channel<Result<SubscriptionsSnapshot>>>()
+    /** A session the test feeds and can end, and that records the refreshes it is asked for. */
+    private class FakeSession : SubscriptionsUpdates {
+        val stream = Channel<Result<SubscriptionsSnapshot>>(Channel.UNLIMITED)
+        val refreshes = mutableListOf<Set<SubscriptionsListType>>()
 
-        override fun updates(): Flow<Result<SubscriptionsSnapshot>> =
-            Channel<Result<SubscriptionsSnapshot>>(Channel.UNLIMITED).also { streams += it }.receiveAsFlow()
+        override val snapshots: Flow<Result<SubscriptionsSnapshot>> = stream.receiveAsFlow()
+
+        override fun refresh(types: Set<SubscriptionsListType>) {
+            refreshes += types
+        }
+    }
+
+    /** Hands out a session per `updates()` call. */
+    private class FakeProvider : SubscriptionsProvider {
+        val sessions = mutableListOf<FakeSession>()
+
+        override fun updates(): SubscriptionsUpdates = FakeSession().also { sessions += it }
 
         override fun apply(edit: SubscriptionsEdit) {}
     }
 
     private val provider = FakeProvider()
     private val state = SharedState<State.Subscriptions>(State.Subscriptions.Loading("sub"))
-    private val snapshot = SubscriptionsSnapshot(channelSubscriptions = setOf("alerts"))
+    private val snapshot = SubscriptionsSnapshot(channel = ListState.Loaded(setOf("alerts")))
 
     private lateinit var controller: SubscriptionsController
 
@@ -92,15 +106,17 @@ public class SubscriptionsControllerTest {
         testScope.runCurrent()
     }
 
-    private fun refetchEvent(identifier: String) {
+    private fun refreshEvent(identifier: String, types: Set<SubscriptionsListType>? = null) {
         testScope.runCurrent()
-        testScope.launch { events.emit(LayoutEvent.SubscriptionsRefetch(identifier)) }
+        testScope.launch { events.emit(LayoutEvent.SubscriptionsRefresh(identifier, types)) }
         testScope.runCurrent()
     }
 
+    private val both = SubscriptionsListType.entries.toSet()
+
     @Test
     public fun testNothingLoadsUntilTheViewIsCreated() {
-        assertEquals(0, provider.streams.size)
+        assertEquals(0, provider.sessions.size)
         assertEquals(State.Subscriptions.Loading("sub"), state.changes.value)
     }
 
@@ -108,15 +124,15 @@ public class SubscriptionsControllerTest {
     public fun testCreatingTheViewStartsLoadingAndPublishesSnapshots() {
         createView()
 
-        assertEquals(1, provider.streams.size)
+        assertEquals(1, provider.sessions.size)
         assertEquals(State.Subscriptions.Loading("sub"), state.changes.value)
 
-        provider.streams[0].trySend(Result.success(snapshot))
+        provider.sessions[0].stream.trySend(Result.success(snapshot))
         testScope.runCurrent()
         assertEquals(State.Subscriptions.Loaded("sub", snapshot), state.changes.value)
 
-        val next = snapshot.copy(channelSubscriptions = setOf("alerts", "promos"))
-        provider.streams[0].trySend(Result.success(next))
+        val next = snapshot.copy(channel = ListState.Loaded(setOf("alerts", "promos")))
+        provider.sessions[0].stream.trySend(Result.success(next))
         testScope.runCurrent()
         assertEquals(State.Subscriptions.Loaded("sub", next), state.changes.value)
     }
@@ -126,24 +142,24 @@ public class SubscriptionsControllerTest {
         createView()
         createView()
 
-        provider.streams[0].trySend(Result.success(snapshot))
+        provider.sessions[0].stream.trySend(Result.success(snapshot))
         testScope.runCurrent()
         createView()
 
-        assertEquals(1, provider.streams.size)
+        assertEquals(1, provider.sessions.size)
         assertEquals(State.Subscriptions.Loaded("sub", snapshot), state.changes.value)
     }
 
     @Test
     public fun testAFailureSetsTheErrorAndEndsTheStream() {
         createView()
-        provider.streams[0].trySend(Result.success(snapshot))
-        provider.streams[0].trySend(Result.failure(SubscriptionsException(SubscriptionsError.UNAVAILABLE)))
+        provider.sessions[0].stream.trySend(Result.success(snapshot))
+        provider.sessions[0].stream.trySend(Result.failure(SubscriptionsException(SubscriptionsError.UNAVAILABLE)))
         testScope.runCurrent()
         assertEquals(State.Subscriptions.Error("sub", SubscriptionsError.UNAVAILABLE), state.changes.value)
 
         // Nothing after the failure is read.
-        provider.streams[0].trySend(Result.success(snapshot))
+        provider.sessions[0].stream.trySend(Result.success(snapshot))
         testScope.runCurrent()
         assertEquals(State.Subscriptions.Error("sub", SubscriptionsError.UNAVAILABLE), state.changes.value)
     }
@@ -151,7 +167,7 @@ public class SubscriptionsControllerTest {
     @Test
     public fun testAnyOtherFailureIsFailed() {
         createView()
-        provider.streams[0].trySend(Result.failure(IllegalStateException("boom")))
+        provider.sessions[0].stream.trySend(Result.failure(IllegalStateException("boom")))
         testScope.runCurrent()
 
         assertEquals(State.Subscriptions.Error("sub", SubscriptionsError.FAILED), state.changes.value)
@@ -160,52 +176,117 @@ public class SubscriptionsControllerTest {
     @Test
     public fun testAStreamThatEndsIsFailed() {
         createView()
-        provider.streams[0].trySend(Result.success(snapshot))
-        provider.streams[0].close()
+        provider.sessions[0].stream.trySend(Result.success(snapshot))
+        provider.sessions[0].stream.close()
         testScope.runCurrent()
 
         assertEquals(State.Subscriptions.Error("sub", SubscriptionsError.FAILED), state.changes.value)
     }
 
-    @Test
-    public fun testRefetchRestartsAStreamThatFailed() {
+    private fun assertRefreshInErrorRestarts(types: Set<SubscriptionsListType>?) {
         createView()
-        provider.streams[0].trySend(Result.failure(SubscriptionsException(SubscriptionsError.FAILED)))
+        provider.sessions[0].stream.trySend(Result.failure(SubscriptionsException(SubscriptionsError.FAILED)))
         testScope.runCurrent()
+        assertEquals(State.Subscriptions.Error("sub", SubscriptionsError.FAILED), state.changes.value)
 
-        refetchEvent("sub")
+        refreshEvent("sub", types)
 
-        assertEquals(2, provider.streams.size)
+        assertEquals(2, provider.sessions.size)
         assertEquals(State.Subscriptions.Loading("sub"), state.changes.value)
 
-        provider.streams[1].trySend(Result.success(snapshot))
+        provider.sessions[1].stream.trySend(Result.success(snapshot))
         testScope.runCurrent()
         assertEquals(State.Subscriptions.Loaded("sub", snapshot), state.changes.value)
     }
 
     @Test
-    public fun testRefetchDoesNothingWhileAStreamIsActive() {
+    public fun testRefreshInErrorStartsANewStream() {
+        assertRefreshInErrorRestarts(null)
+    }
+
+    @Test
+    public fun testRefreshInErrorStartsANewStreamWhateverKindsItNames() {
+        assertRefreshInErrorRestarts(setOf(SubscriptionsListType.CONTACT))
+    }
+
+    @Test
+    public fun testRefreshInErrorStartsANewStreamEvenForNoKinds() {
+        assertRefreshInErrorRestarts(emptySet())
+    }
+
+    @Test
+    public fun testRefreshWhileLoadingDoesNothing() {
         createView()
-        refetchEvent("sub")
-        assertEquals(1, provider.streams.size)
 
-        provider.streams[0].trySend(Result.success(snapshot))
+        refreshEvent("sub")
+        refreshEvent("sub", setOf(SubscriptionsListType.CHANNEL))
+
+        assertEquals(1, provider.sessions.size)
+        assertEquals(emptyList<Set<SubscriptionsListType>>(), provider.sessions[0].refreshes)
+        assertEquals(State.Subscriptions.Loading("sub"), state.changes.value)
+    }
+
+    @Test
+    public fun testRefreshWhileLoadedAsksTheSessionForTheNamedKindsOrEveryKind() {
+        createView()
+        provider.sessions[0].stream.trySend(Result.success(snapshot))
         testScope.runCurrent()
-        refetchEvent("sub")
 
-        assertEquals(1, provider.streams.size)
+        refreshEvent("sub")
+        refreshEvent("sub", setOf(SubscriptionsListType.CONTACT))
+        refreshEvent("sub", setOf(SubscriptionsListType.CHANNEL))
+
+        assertEquals(
+            listOf(both, setOf(SubscriptionsListType.CONTACT), setOf(SubscriptionsListType.CHANNEL)),
+            provider.sessions[0].refreshes
+        )
+        // No new stream: the loaded state keeps following its own.
+        assertEquals(1, provider.sessions.size)
         assertEquals(State.Subscriptions.Loaded("sub", snapshot), state.changes.value)
     }
 
     @Test
-    public fun testRefetchForAnotherControllerIsIgnored() {
+    public fun testRefreshOfNoKindsDoesNothing() {
         createView()
-        provider.streams[0].trySend(Result.failure(SubscriptionsException(SubscriptionsError.FAILED)))
+        provider.sessions[0].stream.trySend(Result.success(snapshot))
         testScope.runCurrent()
 
-        refetchEvent("other")
+        refreshEvent("sub", emptySet())
 
-        assertEquals(1, provider.streams.size)
+        assertEquals(emptyList<Set<SubscriptionsListType>>(), provider.sessions[0].refreshes)
+        assertEquals(1, provider.sessions.size)
+    }
+
+    @Test
+    public fun testRefreshForAnotherControllerIsIgnored() {
+        createView()
+        provider.sessions[0].stream.trySend(Result.success(snapshot))
+        testScope.runCurrent()
+
+        refreshEvent("other")
+
+        assertEquals(emptyList<Set<SubscriptionsListType>>(), provider.sessions[0].refreshes)
+
+        provider.sessions[0].stream.trySend(Result.failure(SubscriptionsException(SubscriptionsError.FAILED)))
+        testScope.runCurrent()
+        refreshEvent("other")
+
+        assertEquals(1, provider.sessions.size)
         assertEquals(State.Subscriptions.Error("sub", SubscriptionsError.FAILED), state.changes.value)
+    }
+
+    @Test
+    public fun testARefreshAfterARestartReachesTheNewSession() {
+        createView()
+        provider.sessions[0].stream.trySend(Result.failure(SubscriptionsException(SubscriptionsError.FAILED)))
+        testScope.runCurrent()
+        refreshEvent("sub")
+        provider.sessions[1].stream.trySend(Result.success(snapshot))
+        testScope.runCurrent()
+
+        refreshEvent("sub", setOf(SubscriptionsListType.CHANNEL))
+
+        assertEquals(emptyList<Set<SubscriptionsListType>>(), provider.sessions[0].refreshes)
+        assertEquals(listOf(setOf(SubscriptionsListType.CHANNEL)), provider.sessions[1].refreshes)
     }
 }

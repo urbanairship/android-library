@@ -174,8 +174,14 @@ internal sealed class LayoutEvent {
 
     data class AsyncViewReload(val identifier: String) : LayoutEvent()
 
-    /** Asks the `subscriptions_controller` with this identifier to load again; others ignore it. */
-    data class SubscriptionsRefetch(val identifier: String) : LayoutEvent()
+    /**
+     * Asks the `subscriptions_controller` with this identifier to refresh [types], or every kind of
+     * list when `null`; others ignore it.
+     */
+    data class SubscriptionsRefresh(
+        val identifier: String,
+        val types: Set<SubscriptionsListType>?
+    ) : LayoutEvent()
 
     data class Finish(val cancel: Boolean = false) : LayoutEvent()
 

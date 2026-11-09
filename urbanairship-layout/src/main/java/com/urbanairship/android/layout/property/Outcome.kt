@@ -332,8 +332,11 @@ internal sealed class Outcome : Identifiable {
         override val type = Type.SUBSCRIPTIONS
 
         sealed class Command {
-            /** Loads again after a failure. It does nothing in any other status. */
-            data object Refetch : Command()
+            /**
+             * Reads the lists again: [types] only, or every kind when `null`. When the controller is
+             * in error, it starts again whatever [types] says.
+             */
+            data class Refresh(val types: Set<SubscriptionsListType>?) : Command()
             data class Subscribe(val target: Target) : Command()
             data class Unsubscribe(val target: Target) : Command()
 
@@ -373,13 +376,22 @@ internal sealed class Outcome : Identifiable {
         }
 
         companion object {
+            /** `types_to_refresh` is optional. An unknown value fails to decode, and duplicates collapse. */
+            @Throws(JsonException::class)
+            private fun typesToRefresh(content: JsonMap): Set<SubscriptionsListType>? {
+                val types = content.opt("types_to_refresh")
+                if (types.isNull) return null
+
+                return types.requireList().map { SubscriptionsListType.from(it) }.toSet()
+            }
+
             @Throws(JsonException::class)
             fun from(value: JsonValue): Subscriptions {
                 val content = value.requireMap()
                 val identifier: String = content.requireField("identifier")
 
                 val command = when(CommandType.from(content.require("command"))) {
-                    CommandType.REFETCH -> Command.Refetch
+                    CommandType.REFRESH -> Command.Refresh(typesToRefresh(content))
                     CommandType.SUBSCRIBE -> Command.Subscribe(Target.from(content))
                     CommandType.UNSUBSCRIBE -> Command.Unsubscribe(Target.from(content))
                     CommandType.TOGGLE -> Command.Toggle(Target.from(content))
@@ -390,7 +402,7 @@ internal sealed class Outcome : Identifiable {
         }
 
         private enum class CommandType(val json: String) {
-            REFETCH("refetch"),
+            REFRESH("refresh"),
             SUBSCRIBE("subscribe"),
             UNSUBSCRIBE("unsubscribe"),
             TOGGLE("toggle");

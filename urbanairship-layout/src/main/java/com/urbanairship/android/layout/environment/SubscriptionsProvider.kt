@@ -22,21 +22,38 @@ internal enum class SubscriptionsListType(val jsonValue: String) {
     }
 }
 
-/** Everything the user is subscribed to, and what they are allowed to change. */
+/** Why one kind of list is not available. */
+internal enum class SubscriptionsListError(val jsonValue: String) {
+    /** The read failed or took too long. Reading again can recover it. */
+    FAILED("failed"),
+
+    /** A privacy feature the kind needs is off. Nothing is read, and turning the feature on recovers it. */
+    PRIVACY_DISABLED("privacy_disabled")
+}
+
+/** What is known of one kind of list. */
+internal sealed interface ListState<out T> {
+    /** Not read yet, or being read again. The lists are unknown, not empty. */
+    data object Loading : ListState<Nothing>
+
+    data class Loaded<T>(val lists: T) : ListState<T>
+
+    data class Error(val error: SubscriptionsListError) : ListState<Nothing>
+}
+
+/**
+ * The state of each kind of list. The kinds load, fail and are blocked by privacy on their own, and
+ * a kind can be edited only while it is [ListState.Loaded].
+ */
 internal data class SubscriptionsSnapshot(
-    val channelSubscriptions: Set<String> = emptySet(),
-    val contactSubscriptions: Map<String, Set<Scope>> = emptyMap(),
-    /**
-     * The kinds of list the privacy settings let the user change, less [refreshableTypes]. An edit
-     * to any other kind is not applied.
-     */
-    val editableTypes: Set<SubscriptionsListType> = SubscriptionsListType.entries.toSet(),
-    /**
-     * The kinds of list that failed to load, so their subscriptions above are empty and unknown,
-     * and that loading again could recover. A kind in here is not in [editableTypes].
-     */
-    val refreshableTypes: Set<SubscriptionsListType> = emptySet()
-)
+    val channel: ListState<Set<String>> = ListState.Loading,
+    val contact: ListState<Map<String, Set<Scope>>> = ListState.Loading
+) {
+    fun isLoaded(type: SubscriptionsListType): Boolean = when (type) {
+        SubscriptionsListType.CHANNEL -> channel is ListState.Loaded
+        SubscriptionsListType.CONTACT -> contact is ListState.Loaded
+    }
+}
 
 /** A subscribe or unsubscribe of one subscription list. */
 internal sealed class SubscriptionsEdit {
@@ -59,12 +76,12 @@ internal sealed class SubscriptionsEdit {
     }
 }
 
-/** Why subscriptions could not be loaded. */
+/** Why the stream of subscriptions stopped. A kind of list that cannot be read is a [SubscriptionsListError] instead. */
 internal enum class SubscriptionsError(val jsonValue: String) {
     /** The SDK is not ready. */
     UNAVAILABLE("unavailable"),
 
-    /** Anything else, such as a network failure. */
+    /** The stream ended or threw something unexpected. */
     FAILED("failed")
 }
 
@@ -96,17 +113,37 @@ internal data class SubscriptionsPrivacy(
 internal interface SubscriptionsProvider {
 
     /**
-     * Snapshots of the user's subscriptions: the first once they have loaded, then a new one each
-     * time they or the privacy settings change.
-     *
-     * A result that can't be a snapshot is a failure carrying a [SubscriptionsException], and the
-     * collector stops there. Any other failure counts as [SubscriptionsError.FAILED].
+     * Starts a session. Controllers do not share one, so a refresh in one does not reach another.
      */
-    fun updates(): Flow<Result<SubscriptionsSnapshot>>
+    fun updates(): SubscriptionsUpdates
 
     /**
      * Applies an already validated edit. Fire-and-forget: the effect is seen as a new snapshot on
-     * [updates].
+     * every session.
      */
     fun apply(edit: SubscriptionsEdit)
+}
+
+/**
+ * One session of a [SubscriptionsProvider]. It is collected once: a second collection of
+ * [snapshots] throws an [IllegalStateException]. Call [SubscriptionsProvider.updates] for another.
+ */
+internal interface SubscriptionsUpdates {
+
+    /**
+     * Snapshots of the user's subscriptions: the first right away, with both kinds loading, then a
+     * new one each time a kind changes. A collector that is slow to take one gets the latest.
+     *
+     * A kind that cannot be read is in the snapshot, not an error of the stream. The stream ends
+     * only with a failure carrying a [SubscriptionsException], or when the collector cancels. Any
+     * other failure counts as [SubscriptionsError.FAILED].
+     */
+    val snapshots: Flow<Result<SubscriptionsSnapshot>>
+
+    /**
+     * Reads [types] again. Fire-and-forget: the effect is seen as a new snapshot. It leaves alone a
+     * kind that is already loading or blocked by privacy, and does nothing before the privacy
+     * settings are known or while nothing collects [snapshots].
+     */
+    fun refresh(types: Set<SubscriptionsListType>)
 }

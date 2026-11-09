@@ -3,7 +3,9 @@
 package com.urbanairship.android.layout.model
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.urbanairship.android.layout.environment.ListState
 import com.urbanairship.android.layout.environment.SubscriptionsEdit
+import com.urbanairship.android.layout.environment.SubscriptionsListError
 import com.urbanairship.android.layout.environment.SubscriptionsListType
 import com.urbanairship.android.layout.environment.SubscriptionsSnapshot
 import com.urbanairship.android.layout.property.Outcome
@@ -19,8 +21,8 @@ import org.junit.runner.RunWith
 public class SubscriptionsOutcomeResolverTest {
 
     private val snapshot = SubscriptionsSnapshot(
-        channelSubscriptions = setOf("alerts"),
-        contactSubscriptions = mapOf("news" to setOf(Scope.APP, Scope.SMS))
+        channel = ListState.Loaded(setOf("alerts")),
+        contact = ListState.Loaded(mapOf("news" to setOf(Scope.APP, Scope.SMS)))
     )
 
     private fun channel(id: String = "alerts") = Target.Channel(id)
@@ -74,8 +76,9 @@ public class SubscriptionsOutcomeResolverTest {
     }
 
     @Test
-    public fun testRefetchHasNoEdit() {
-        assertNull(resolve(Command.Refetch))
+    public fun testRefreshHasNoEdit() {
+        assertNull(resolve(Command.Refresh(null)))
+        assertNull(resolve(Command.Refresh(setOf(SubscriptionsListType.CHANNEL))))
     }
 
     @Test
@@ -100,16 +103,49 @@ public class SubscriptionsOutcomeResolverTest {
     }
 
     @Test
-    public fun testAKindOfListThatIsNotEditableIsIgnored() {
-        val channelOnly = snapshot.copy(editableTypes = setOf(SubscriptionsListType.CHANNEL))
-        assertNull(resolve(Command.Subscribe(contact(setOf("app"))), channelOnly))
-        assertEquals(
-            SubscriptionsEdit.Channel("promos", true),
-            resolve(Command.Subscribe(channel("promos")), channelOnly)
+    public fun testToggleResolvesAgainstTheTargetKindsOwnLists() {
+        // The channel has "news" and the contact has "alerts", the other way round to the default.
+        val swapped = SubscriptionsSnapshot(
+            channel = ListState.Loaded(setOf("news")),
+            contact = ListState.Loaded(mapOf("alerts" to setOf(Scope.APP)))
         )
 
-        val nothing = snapshot.copy(editableTypes = emptySet())
-        assertNull(resolve(Command.Toggle(channel()), nothing))
-        assertNull(resolve(Command.Toggle(contact(setOf("app"))), nothing))
+        assertEquals(
+            SubscriptionsEdit.Channel("alerts", true),
+            resolve(Command.Toggle(channel("alerts")), swapped)
+        )
+        assertEquals(
+            SubscriptionsEdit.Contact("alerts", setOf("app"), false),
+            resolve(Command.Toggle(contact(setOf("app"), "alerts")), swapped)
+        )
+    }
+
+    @Test
+    public fun testAKindThatIsNotLoadedIsIgnoredAndTheOtherStillApplies() {
+        val notLoaded = listOf(
+            ListState.Loading,
+            ListState.Error(SubscriptionsListError.FAILED),
+            ListState.Error(SubscriptionsListError.PRIVACY_DISABLED)
+        )
+
+        notLoaded.forEach { state ->
+            val contactDown = snapshot.copy(contact = state)
+            assertNull(resolve(Command.Subscribe(contact(setOf("app"))), contactDown))
+            assertNull(resolve(Command.Toggle(contact(setOf("app"))), contactDown))
+            assertEquals(
+                SubscriptionsEdit.Channel("promos", true),
+                resolve(Command.Subscribe(channel("promos")), contactDown)
+            )
+
+            val channelDown = snapshot.copy(channel = state)
+            assertNull(resolve(Command.Unsubscribe(channel()), channelDown))
+            assertEquals(
+                SubscriptionsEdit.Contact("news", setOf("web"), true),
+                resolve(Command.Subscribe(contact(setOf("web"))), channelDown)
+            )
+        }
+
+        assertNull(resolve(Command.Toggle(channel()), SubscriptionsSnapshot()))
+        assertNull(resolve(Command.Toggle(contact(setOf("app"))), SubscriptionsSnapshot()))
     }
 }

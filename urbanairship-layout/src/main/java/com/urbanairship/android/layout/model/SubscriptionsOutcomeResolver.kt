@@ -3,6 +3,7 @@
 package com.urbanairship.android.layout.model
 
 import com.urbanairship.UALog
+import com.urbanairship.android.layout.environment.ListState
 import com.urbanairship.android.layout.environment.SubscriptionsEdit
 import com.urbanairship.android.layout.environment.SubscriptionsSnapshot
 import com.urbanairship.android.layout.property.Outcome
@@ -15,13 +16,17 @@ internal object SubscriptionsOutcomeResolver {
     /**
      * Resolves `subscribe`, `unsubscribe` and `toggle` against what the user is subscribed to.
      *
-     * @return The edit to apply, or `null` when there is nothing to do: the command is `refetch`,
-     * the outcome has a bad value, or its kind of list is not editable.
+     * An edit acts only on a kind that is loaded: while it is loading, or in error (including
+     * `privacy_disabled`), the outcome is ignored, not queued. The caller has checked that the
+     * controller itself is loaded.
+     *
+     * @return The edit to apply, or `null` when there is nothing to do: the command is `refresh`,
+     * the outcome has a bad value, or its kind of list is not loaded.
      */
     fun resolve(outcome: Outcome.Subscriptions, snapshot: SubscriptionsSnapshot): SubscriptionsEdit? {
         val command = outcome.command
         val target = when (command) {
-            Command.Refetch -> return null
+            is Command.Refresh -> return null
             is Command.Subscribe -> command.target
             is Command.Unsubscribe -> command.target
             is Command.Toggle -> command.target
@@ -37,8 +42,8 @@ internal object SubscriptionsOutcomeResolver {
             return null
         }
 
-        if (target.listType !in snapshot.editableTypes) {
-            UALog.d { "Ignoring subscriptions outcome ${outcome.identifier}, ${target.listType} lists are not editable" }
+        if (!snapshot.isLoaded(target.listType)) {
+            UALog.d { "Ignoring subscriptions outcome ${outcome.identifier}, ${target.listType} lists are not loaded" }
             return null
         }
 
@@ -47,7 +52,7 @@ internal object SubscriptionsOutcomeResolver {
             is Command.Unsubscribe -> false
             is Command.Toggle -> !isSubscribed(target, snapshot)
             // Already returned above.
-            Command.Refetch -> return null
+            is Command.Refresh -> return null
         }
 
         return when (target) {
@@ -56,11 +61,15 @@ internal object SubscriptionsOutcomeResolver {
         }
     }
 
-    /** A contact list counts as subscribed only when every scope the outcome names is. */
+    /**
+     * Whether the user is subscribed, from the target kind's own lists. A contact list counts as
+     * subscribed only when every scope the outcome names is.
+     */
     private fun isSubscribed(target: Target, snapshot: SubscriptionsSnapshot): Boolean = when (target) {
-        is Target.Channel -> target.listId in snapshot.channelSubscriptions
+        is Target.Channel -> target.listId in ((snapshot.channel as? ListState.Loaded)?.lists.orEmpty())
         is Target.Contact -> {
-            val subscribed = snapshot.contactSubscriptions[target.listId].orEmpty().map { it.toString() }
+            val lists = (snapshot.contact as? ListState.Loaded)?.lists.orEmpty()
+            val subscribed = lists[target.listId].orEmpty().map { it.toString() }
             target.scopes.all { it in subscribed }
         }
     }

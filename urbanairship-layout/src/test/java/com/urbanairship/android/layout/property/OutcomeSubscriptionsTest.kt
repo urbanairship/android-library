@@ -3,6 +3,7 @@
 package com.urbanairship.android.layout.property
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.urbanairship.android.layout.environment.SubscriptionsListType
 import com.urbanairship.android.layout.property.Outcome.Subscriptions.Command
 import com.urbanairship.android.layout.property.Outcome.Subscriptions.Target
 import com.urbanairship.json.JsonException
@@ -60,20 +61,52 @@ public class OutcomeSubscriptionsTest {
     }
 
     @Test
-    public fun testRefetchNeedsNothingElse() {
-        val outcome = parseSubscriptions("""{ "type": "subscriptions", "identifier": "o-1", "command": "refetch" }""")
+    public fun testRefreshNeedsNothingElseAndMeansEveryKind() {
+        val outcome = parseSubscriptions("""{ "type": "subscriptions", "identifier": "o-1", "command": "refresh" }""")
 
-        assertEquals(Command.Refetch, outcome.command)
+        assertEquals(Command.Refresh(null), outcome.command)
     }
 
     @Test
-    public fun testRefetchIgnoresAListItIsGiven() {
+    public fun testRefreshWithTypesToRefresh() {
+        listOf(
+            """["channel"]""" to setOf(SubscriptionsListType.CHANNEL),
+            """["contact"]""" to setOf(SubscriptionsListType.CONTACT),
+            """["channel", "contact"]""" to setOf(SubscriptionsListType.CHANNEL, SubscriptionsListType.CONTACT),
+            // Duplicates collapse.
+            """["channel", "channel"]""" to setOf(SubscriptionsListType.CHANNEL),
+            // An empty array is kept as nothing to refresh, not as every kind.
+            """[]""" to emptySet()
+        ).forEach { (types, expected) ->
+            val outcome = parseSubscriptions(
+                """{ "type": "subscriptions", "identifier": "o-1", "command": "refresh", "types_to_refresh": $types }"""
+            )
+
+            assertEquals(types, Command.Refresh(expected), outcome.command)
+        }
+    }
+
+    @Test
+    public fun testRefreshIgnoresAListItIsGiven() {
         val outcome = parseSubscriptions(
-            """{ "type": "subscriptions", "identifier": "o-1", "command": "refetch",
-                "subscription_type": "nonsense", "subscription_id": "alerts" }"""
+            """{ "type": "subscriptions", "identifier": "o-1", "command": "refresh",
+                "subscription_type": "nonsense", "subscription_id": "alerts", "scopes": ["app"] }"""
         )
 
-        assertEquals(Command.Refetch, outcome.command)
+        assertEquals(Command.Refresh(null), outcome.command)
+    }
+
+    @Test
+    public fun testAnUnknownTypeToRefreshFailsToDecode() {
+        listOf(
+            """["web"]""",
+            """["channel", "web"]""",
+            """"channel"""",
+            """[1]"""
+        ).forEach { types ->
+            val json = """{ "type": "subscriptions", "identifier": "o", "command": "refresh", "types_to_refresh": $types }"""
+            assertThrows(json, JsonException::class.java) { parse(json) }
+        }
     }
 
     @Test
@@ -91,7 +124,7 @@ public class OutcomeSubscriptionsTest {
     public fun testStructuralProblemsFailToDecode() {
         listOf(
             // The command was renamed, so the old value is an unknown command.
-            """{ "type": "subscriptions", "identifier": "o", "command": "refresh" }""",
+            """{ "type": "subscriptions", "identifier": "o", "command": "refetch" }""",
             // Unknown command.
             """{ "type": "subscriptions", "identifier": "o", "command": "toggle_all", "subscription_type": "channel", "subscription_id": "a" }""",
             // Missing command.
@@ -105,7 +138,7 @@ public class OutcomeSubscriptionsTest {
             // A contact list without scopes.
             """{ "type": "subscriptions", "identifier": "o", "command": "subscribe", "subscription_type": "contact", "subscription_id": "a" }""",
             // Missing identifier.
-            """{ "type": "subscriptions", "command": "refetch" }"""
+            """{ "type": "subscriptions", "command": "refresh" }"""
         ).forEach { json ->
             assertThrows(json, JsonException::class.java) { parse(json) }
         }

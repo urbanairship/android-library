@@ -18,9 +18,8 @@ import org.junit.runner.RunWith
 public class StateSubscriptionsTest {
 
     private val snapshot = SubscriptionsSnapshot(
-        channelSubscriptions = setOf("promos", "alerts"),
-        contactSubscriptions = mapOf("news" to setOf(Scope.SMS, Scope.APP)),
-        editableTypes = setOf(SubscriptionsListType.CONTACT, SubscriptionsListType.CHANNEL)
+        channel = ListState.Loaded(setOf("promos", "alerts")),
+        contact = ListState.Loaded(mapOf("news" to setOf(Scope.SMS, Scope.APP)))
     )
 
     private val allStatuses = listOf(
@@ -35,8 +34,10 @@ public class StateSubscriptionsTest {
     /** What is saved. */
     private fun saved(state: State.Subscriptions) = state.toJsonValue()
 
+    private fun loaded(snapshot: SubscriptionsSnapshot) = json(State.Subscriptions.Loaded("sub", snapshot))
+
     @Test
-    public fun testLoadingPublishesOnlyTheStatus() {
+    public fun testLoadingPublishesOnlyTheStatusAndNoKinds() {
         assertEquals(
             jsonMapOf("status" to "loading").toJsonValue(),
             json(State.Subscriptions.Loading("sub"))
@@ -44,65 +45,91 @@ public class StateSubscriptionsTest {
     }
 
     @Test
-    public fun testLoadedPublishesSortedMembershipAndEditableTypes() {
+    public fun testLoadedPublishesEachKindWithSortedLists() {
         assertEquals(
             jsonMapOf(
                 "status" to "loaded",
-                "channel_subscriptions" to listOf("alerts", "promos"),
-                "contact_subscriptions" to mapOf("news" to listOf("app", "sms")),
-                "editable_subscription_types" to listOf("channel", "contact"),
-                "refreshable_subscription_types" to emptyList<String>()
+                "channel" to jsonMapOf(
+                    "status" to "loaded",
+                    "subscriptions" to listOf("alerts", "promos")
+                ),
+                "contact" to jsonMapOf(
+                    "status" to "loaded",
+                    "subscriptions" to mapOf("news" to listOf("app", "sms"))
+                )
             ).toJsonValue(),
-            json(State.Subscriptions.Loaded("sub", snapshot))
+            loaded(snapshot)
         )
     }
 
     @Test
-    public fun testLoadedPublishesRefreshableTypesSortedAndAsAnEmptyArrayWhenThereAreNone() {
-        val refreshable = snapshot.copy(
-            editableTypes = emptySet(),
-            refreshableTypes = setOf(SubscriptionsListType.CONTACT, SubscriptionsListType.CHANNEL)
-        )
+    public fun testALoadedKindWithNothingSubscribedPublishesEmptyCollections() {
+        val json = loaded(
+            SubscriptionsSnapshot(
+                channel = ListState.Loaded(emptySet()),
+                contact = ListState.Loaded(emptyMap())
+            )
+        ).optMap()
 
         assertEquals(
-            listOf("channel", "contact").map { JsonValue.wrap(it) },
-            json(State.Subscriptions.Loaded("sub", refreshable)).optMap()
-                .require("refreshable_subscription_types").requireList().list
+            jsonMapOf("status" to "loaded", "subscriptions" to emptyList<String>()).toJsonValue(),
+            json.require("channel")
         )
         assertEquals(
-            emptyList<JsonValue>(),
-            json(State.Subscriptions.Loaded("sub", snapshot)).optMap()
-                .require("refreshable_subscription_types").requireList().list
+            jsonMapOf("status" to "loaded", "subscriptions" to emptyMap<String, List<String>>()).toJsonValue(),
+            json.require("contact")
         )
     }
 
     @Test
-    public fun testRefreshableTypesArePublishedOnlyWhenLoaded() {
-        listOf(
-            State.Subscriptions.Loading("sub"),
-            State.Subscriptions.Error("sub", SubscriptionsError.FAILED)
-        ).forEach {
-            assertFalse(json(it).optMap().containsKey("refreshable_subscription_types"))
-            assertFalse(json(it).optMap().containsKey("editable_subscription_types"))
+    public fun testAKindThatIsLoadingPublishesOnlyItsStatus() {
+        val json = loaded(SubscriptionsSnapshot()).optMap()
+
+        listOf("channel", "contact").forEach {
+            assertEquals(jsonMapOf("status" to "loading").toJsonValue(), json.require(it))
         }
     }
 
     @Test
-    public fun testLoadedPublishesNoEditableTypesAsAnEmptyArray() {
-        assertEquals(
-            jsonMapOf(
-                "status" to "loaded",
-                "channel_subscriptions" to emptyList<String>(),
-                "contact_subscriptions" to emptyMap<String, List<String>>(),
-                "editable_subscription_types" to emptyList<String>(),
-                "refreshable_subscription_types" to emptyList<String>()
-            ).toJsonValue(),
-            json(State.Subscriptions.Loaded("sub", SubscriptionsSnapshot(editableTypes = emptySet())))
-        )
+    public fun testAKindInErrorPublishesTheStatusAndTheTypeAndNoLists() {
+        SubscriptionsListError.entries.forEach { error ->
+            val json = loaded(
+                SubscriptionsSnapshot(
+                    channel = ListState.Error(error),
+                    contact = ListState.Loaded(mapOf("news" to setOf(Scope.APP)))
+                )
+            ).optMap()
+
+            assertEquals(
+                jsonMapOf("status" to "error", "error" to jsonMapOf("type" to error.jsonValue)).toJsonValue(),
+                json.require("channel")
+            )
+            // The other kind is untouched.
+            assertEquals("loaded", json.require("contact").optMap().require("status").requireString())
+        }
+        assertEquals("failed", SubscriptionsListError.FAILED.jsonValue)
+        assertEquals("privacy_disabled", SubscriptionsListError.PRIVACY_DISABLED.jsonValue)
     }
 
     @Test
-    public fun testErrorPublishesTheTypeAndNoMembership() {
+    public fun testTheRootHasNothingBesideTheStatusTheErrorAndTheKinds() {
+        assertEquals(
+            setOf("status", "channel", "contact"),
+            loaded(snapshot).optMap().keySet()
+        )
+        listOf(
+            "channel_subscriptions",
+            "contact_subscriptions",
+            "editable_subscription_types",
+            "refreshable_subscription_types",
+            "privacy_status"
+        ).forEach {
+            assertFalse(loaded(snapshot).optMap().containsKey(it))
+        }
+    }
+
+    @Test
+    public fun testTheRootInErrorHasNoKinds() {
         SubscriptionsError.entries.forEach { error ->
             assertEquals(
                 jsonMapOf(
@@ -166,7 +193,7 @@ public class StateSubscriptionsTest {
     }
 
     @Test
-    public fun testPredicatesReadTheStatusMembershipAndEditableTypes() {
+    public fun testPredicatesReadTheStatusAndEachKind() {
         val state = thomasState.copy(subscriptions = State.Subscriptions.Loaded("sub", snapshot))
         val json = state.toJsonValue()
 
@@ -174,10 +201,13 @@ public class StateSubscriptionsTest {
             predicate("""{"scope": ["${'$'}subscriptions", "current", "status"], "value": {"equals": "loaded"}}""").apply(json)
         )
         assertTrue(
-            predicate("""{"scope": ["${'$'}subscriptions", "current", "channel_subscriptions"], "value": {"array_contains": {"value": {"equals": "alerts"}}}}""").apply(json)
+            predicate("""{"scope": ["${'$'}subscriptions", "current", "channel", "status"], "value": {"equals": "loaded"}}""").apply(json)
         )
         assertTrue(
-            predicate("""{"scope": ["${'$'}subscriptions", "current", "editable_subscription_types"], "value": {"array_contains": {"value": {"equals": "contact"}}}}""").apply(json)
+            predicate("""{"scope": ["${'$'}subscriptions", "current", "channel", "subscriptions"], "value": {"array_contains": {"value": {"equals": "alerts"}}}}""").apply(json)
+        )
+        assertTrue(
+            predicate("""{"scope": ["${'$'}subscriptions", "current", "contact", "subscriptions", "news"], "value": {"array_contains": {"value": {"equals": "sms"}}}}""").apply(json)
         )
     }
 
