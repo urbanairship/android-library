@@ -383,7 +383,7 @@ private fun editAirshipContact(edit: SubscriptionsEdit.Contact) {
         }
     }
 
-    if (scopes.isEmpty()) return
+    if (scopes.isEmpty() || scopes.size != edit.scopes.size) return
 
     Airship.contact.editSubscriptionLists {
         scopes.forEach { scope ->
