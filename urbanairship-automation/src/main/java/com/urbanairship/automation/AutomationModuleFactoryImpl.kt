@@ -115,8 +115,19 @@ public class AutomationModuleFactoryImpl : AutomationModuleFactory {
         val ledgerStore = LedgerStore(context, runtimeConfig)
         val ledger = AutomationLedger(ledgerStore)
         val limitEvaluator = LedgerLimitEvaluator(ledgerStore)
+        val sourceInfoStore = AutomationSourceInfoStore(dataStore)
+        // Built after the store it reads from, which needs it on data loss.
+        lateinit var triggerProcessor: AutomationTriggerProcessor
         val automationStore = SerialAccessAutomationStore(
-            RecoveringAutomationStore { AutomationStore.createDatabase(context, runtimeConfig) }
+            RecoveringAutomationStore(
+                // Corruption handling deletes the store; resync so remote schedules come back.
+                onDataLost = {
+                    triggerProcessor.forgetSchedules()
+                    sourceInfoStore.invalidateCheckpoints()
+                }
+            ) { onCorruption ->
+                AutomationStore.createDatabase(context, runtimeConfig, onCorruption)
+            }
         )
         val analyticsFactory = InAppMessageAnalyticsFactory(
             eventRecorder = eventRecorder,
@@ -201,7 +212,9 @@ public class AutomationModuleFactoryImpl : AutomationModuleFactory {
                 activityMonitor = activityMonitor,
                 eventFeed = eventFeed
             ),
-            triggerProcessor = AutomationTriggerProcessor(automationStore, eventsHistory),
+            triggerProcessor = AutomationTriggerProcessor(automationStore, eventsHistory).also {
+                triggerProcessor = it
+            },
             delayProcessor = AutomationDelayProcessor(
                 analytics = analytics,
                 activityMonitor = activityMonitor,
@@ -228,7 +241,7 @@ public class AutomationModuleFactoryImpl : AutomationModuleFactory {
                 legacyAnalytics = LegacyAnalytics(eventRecorder)
             ),
             remoteDataSubscriber = AutomationRemoteDataSubscriber(
-                sourceInfoStore = AutomationSourceInfoStore(dataStore),
+                sourceInfoStore = sourceInfoStore,
                 remoteDataAccess = remoteDataAccess,
                 engine = engine,
                 frequencyLimitManager = frequencyLimits

@@ -23,6 +23,7 @@ import androidx.room.Update
 import androidx.room.Upsert
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import com.urbanairship.UALog
 import com.urbanairship.automation.AutomationSchedule
@@ -41,7 +42,10 @@ import java.time.Instant
 import org.jetbrains.annotations.VisibleForTesting
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -134,23 +138,37 @@ internal class SerialAccessAutomationStore(private val store: AutomationStoreInt
  * Recreates the underlying store after a storage failure, so a corrupted or closed connection
  * does not fail every later call. The failure is still thrown: an empty or missing result
  * would be indistinguishable from real data, and callers would act on it (delete triggers,
- * save a sync checkpoint, finish a migration).
+ * save a sync checkpoint, finish a migration). It is thrown as an [SQLException], wrapping the
+ * original when that is not one, so callers can catch a single type.
  *
- * When the rebuilt store fails again, calls throw for a growing interval without touching the
- * database: each reopen can block for seconds in [RetryingSQLiteOpenHelper], and every call
- * waits in line behind it.
+ * When the rebuilt store fails again, calls throw [AutomationStoreUnavailableException] for a
+ * growing interval without touching the database: each reopen can block for seconds in
+ * [RetryingSQLiteOpenHelper], and every call waits in line behind it. A failure that starts such
+ * an interval carries one as a suppressed exception, so callers can see when to retry.
+ *
+ * The default corruption handling closes and deletes a corrupt database. Once a store reports
+ * corruption, an [IllegalStateException] from it also counts as a storage failure, and
+ * [onDataLost] runs at the end of the call that sees the report, even when the report came from
+ * Room's own background work.
  *
  * Not thread safe; wrap in [SerialAccessAutomationStore].
  *
  * @param clock Times the fail-fast interval.
- * @param create Builds a fresh store; called once up front and again after each storage failure.
+ * @param onDataLost Runs once the stored schedules may have been wiped by corruption handling;
+ * it runs inside the store's serial queue, so it must not call the store.
+ * @param create Builds a fresh store that calls the given function when SQLite reports
+ * corruption; called once up front and again after each storage failure.
  */
 internal class RecoveringAutomationStore(
     private val clock: Clock = Clock.DEFAULT_CLOCK,
-    private val create: () -> AutomationStoreInterface
+    private val onDataLost: suspend () -> Unit = {},
+    private val create: (onCorruption: () -> Unit) -> AutomationStoreInterface
 ) : AutomationStoreInterface {
 
-    private var store = create()
+    // Set from whichever thread SQLite reports corruption on.
+    private val dataLossPending = AtomicBoolean(false)
+    private lateinit var closedByCorruption: AtomicBoolean
+    private var store = open()
     private var consecutiveFailures = 0
     private var unavailableUntil = Duration.ZERO
 
@@ -203,32 +221,60 @@ internal class RecoveringAutomationStore(
         operation: String,
         block: suspend (AutomationStoreInterface) -> T
     ): T {
-        if (clock.elapsedRealtime() < unavailableUntil) {
-            throw SQLiteException("Automation store unavailable after repeated failures")
-        }
-
-        return try {
-            block(store).also { consecutiveFailures = 0 }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (e.isStorageFailure()) {
-                UALog.e(e) { "Automation store $operation failed" }
-                recordFailure()
+        try {
+            val now = clock.elapsedRealtime()
+            if (now < unavailableUntil) {
+                throw AutomationStoreUnavailableException(retryAfter = unavailableUntil - now)
             }
-            throw e
+
+            try {
+                return block(store).also { consecutiveFailures = 0 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Write paths on a connection closed by corruption handling throw IllegalStateException.
+                val isClosedConnection = closedByCorruption.get() && e is IllegalStateException
+                if (!e.isStorageFailure() && !isClosedConnection) throw e
+
+                UALog.e(e) { "Automation store $operation failed" }
+                val failure = e as? SQLException ?: SQLiteException("Automation store $operation failed", e)
+                val backoff = recordFailure()
+                if (backoff > Duration.ZERO) failure.addSuppressed(AutomationStoreUnavailableException(backoff))
+                throw failure
+            }
+        } finally {
+            notifyDataLostIfPending()
         }
     }
 
-    private fun recordFailure() {
+    /** Runs [onDataLost] if corruption was reported since it last ran, keeping it pending if it fails. */
+    private suspend fun notifyDataLostIfPending() {
+        if (!dataLossPending.getAndSet(false)) return
+        try {
+            // A cancelled caller must not drop it: nothing else would run it again.
+            withContext(NonCancellable) { onDataLost() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            UALog.e(e) { "Failed to handle lost automation data" }
+            dataLossPending.set(true)
+        }
+    }
+
+    /**
+     * Counts a storage failure and rebuilds the store.
+     *
+     * @return The fail-fast interval this failure starts, or zero when the next call may go straight through.
+     */
+    private fun recordFailure(): Duration {
         consecutiveFailures++
         rebuild()
 
         // The first failure gets an immediate retry on the rebuilt store; later ones back off.
-        if (consecutiveFailures > 1) {
-            val backoff = MIN_BACKOFF * (1 shl (consecutiveFailures - 2).coerceAtMost(6))
-            unavailableUntil = clock.elapsedRealtime() + backoff.coerceAtMost(MAX_BACKOFF)
-        }
+        if (consecutiveFailures <= 1) return Duration.ZERO
+        val backoff = (MIN_BACKOFF * (1 shl (consecutiveFailures - 2).coerceAtMost(6))).coerceAtMost(MAX_BACKOFF)
+        unavailableUntil = clock.elapsedRealtime() + backoff
+        return backoff
     }
 
     private fun rebuild() {
@@ -237,7 +283,21 @@ internal class RecoveringAutomationStore(
         } catch (e: Exception) {
             UALog.w(e) { "Failed to close automation store" }
         }
-        store = create()
+        store = open()
+    }
+
+    /**
+     * Creates a store whose corruption report marks only that store as closed.
+     *
+     * @return The new store.
+     */
+    private fun open(): AutomationStoreInterface {
+        val closed = AtomicBoolean(false)
+        closedByCorruption = closed
+        return create {
+            closed.set(true)
+            dataLossPending.set(true)
+        }
     }
 
     private companion object {
@@ -247,22 +307,75 @@ internal class RecoveringAutomationStore(
 }
 
 /**
+ * Thrown by [RecoveringAutomationStore] while it fails fast after repeated storage failures.
+ *
+ * @param retryAfter How long until the store reaches the database again.
+ */
+internal class AutomationStoreUnavailableException(
+    val retryAfter: Duration
+) : SQLiteException("Automation store unavailable after repeated failures")
+
+/**
  * True for SQLite errors, including the plain [RuntimeException] that
  * [RetryingSQLiteOpenHelper] throws once its retries run out, which only carries the
  * SQLite error as its cause. Covers androidx's `SQLiteException`, an alias of [SQLException].
  *
- * Also true for the [IllegalStateException] a closed database throws ("attempt to re-open an
- * already-closed object"), which is how calls fail after the framework's corruption handler
- * closes the connection.
- *
- * @return True when this or any of its causes is one of those errors.
+ * @return True when this or any of its causes is an [SQLException].
  */
 internal fun Throwable.isStorageFailure(): Boolean =
-    generateSequence(this) { it.cause }.any {
-        it is SQLException ||
-            (it is IllegalStateException && it.message?.contains("already-closed") == true) ||
-            (it is IllegalStateException && it.message?.contains("connection pool has been closed") == true)
+    generateSequence(this) { it.cause }.any { it is SQLException }
+
+/**
+ * How long the store said it will keep failing fast, or zero when it gave no interval.
+ *
+ * @return The wait before the store reaches the database again.
+ */
+internal fun Throwable.storeUnavailableFor(): Duration =
+    generateSequence(this) { it.cause }
+        .flatMap { sequenceOf(it) + it.suppressed.asSequence() }
+        .filterIsInstance<AutomationStoreUnavailableException>()
+        .firstOrNull()
+        ?.retryAfter
+        ?: Duration.ZERO
+
+/**
+ * Wraps an open-helper factory so [onCorruption] runs whenever SQLite reports the database
+ * corrupt, before the default handling closes and deletes it.
+ *
+ * @param delegate The factory that opens the database.
+ * @param onCorruption Called on the thread that detected the corruption.
+ */
+internal class CorruptionReportingOpenHelperFactory(
+    private val delegate: SupportSQLiteOpenHelper.Factory,
+    private val onCorruption: () -> Unit
+) : SupportSQLiteOpenHelper.Factory {
+
+    override fun create(configuration: SupportSQLiteOpenHelper.Configuration): SupportSQLiteOpenHelper {
+        val callback = configuration.callback
+        val reporting = object : SupportSQLiteOpenHelper.Callback(callback.version) {
+            override fun onConfigure(db: SupportSQLiteDatabase) = callback.onConfigure(db)
+            override fun onCreate(db: SupportSQLiteDatabase) = callback.onCreate(db)
+            override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) =
+                callback.onUpgrade(db, oldVersion, newVersion)
+            override fun onDowngrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) =
+                callback.onDowngrade(db, oldVersion, newVersion)
+            override fun onOpen(db: SupportSQLiteDatabase) = callback.onOpen(db)
+            override fun onCorruption(db: SupportSQLiteDatabase) {
+                onCorruption()
+                callback.onCorruption(db)
+            }
+        }
+        return delegate.create(
+            SupportSQLiteOpenHelper.Configuration(
+                context = configuration.context,
+                name = configuration.name,
+                callback = reporting,
+                useNoBackupDirectory = configuration.useNoBackupDirectory,
+                allowDataLossOnRecovery = configuration.allowDataLossOnRecovery
+            )
+        )
     }
+}
 
 /** @hide */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
@@ -330,11 +443,36 @@ internal abstract class AutomationStore : RoomDatabase(), AutomationStoreInterfa
             }
         }
 
-        fun createDatabase(context: Context, config: AirshipRuntimeConfig): AutomationStore {
+        /**
+         * Builds the store for [config]'s app key.
+         *
+         * @param context The application context.
+         * @param config The runtime config, whose app key names the database file.
+         * @param onCorruption Called when SQLite reports the database corrupt.
+         * @return The store.
+         */
+        fun createDatabase(
+            context: Context,
+            config: AirshipRuntimeConfig,
+            onCorruption: () -> Unit = {}
+        ): AutomationStore {
             val name = config.configOptions.appKey + "_automation_store"
             val path = File(ContextCompat.getNoBackupFilesDir(context), name).absolutePath
+            return createDatabase(context, path, onCorruption)
+        }
+
+        /**
+         * Builds the store at [path].
+         *
+         * @param context The application context.
+         * @param path The database file.
+         * @param onCorruption Called when SQLite reports the database corrupt.
+         * @return The store.
+         */
+        internal fun createDatabase(context: Context, path: String, onCorruption: () -> Unit): AutomationStore {
+            val factory = CorruptionReportingOpenHelperFactory(FrameworkSQLiteOpenHelperFactory(), onCorruption)
             return databaseBuilder(context, AutomationStore::class.java, path)
-                .openHelperFactory(RetryingSQLiteOpenHelper.Factory(FrameworkSQLiteOpenHelperFactory(), false))
+                .openHelperFactory(RetryingSQLiteOpenHelper.Factory(factory, false))
                 .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .fallbackToDestructiveMigrationOnDowngrade(true)
                 .build()

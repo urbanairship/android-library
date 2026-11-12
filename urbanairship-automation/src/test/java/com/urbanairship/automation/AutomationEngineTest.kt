@@ -13,6 +13,7 @@ import com.urbanairship.automation.engine.AutomationPreparer
 import com.urbanairship.automation.engine.AutomationScheduleData
 import com.urbanairship.automation.engine.AutomationScheduleState
 import com.urbanairship.automation.engine.AutomationStore
+import com.urbanairship.automation.engine.AutomationStoreUnavailableException
 import com.urbanairship.automation.engine.EventsHistory
 import com.urbanairship.automation.engine.InterruptedBehavior
 import com.urbanairship.automation.engine.PreparedSchedule
@@ -56,6 +57,7 @@ import junit.framework.TestCase.assertNull
 import junit.framework.TestCase.assertTrue
 import junit.framework.TestCase.fail
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.Dispatchers
@@ -67,6 +69,8 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Before
@@ -850,6 +854,126 @@ public class AutomationEngineTest {
         advanceUntilIdle()
 
         assertTrue(failedOnce)
+        coVerify(exactly = 1) { preparer.prepare(any(), any(), any(), any()) }
+    }
+
+    @Test
+    public fun testTriggerResultIsAppliedOnceTheStoreIsBack(): TestResult = runTest {
+        val stored = ledgerScheduleData(ledgerSchedule(null), AutomationScheduleState.IDLE, triggerInfo = null)
+        storeHolding(listOf(stored))
+        var failedOnce = false
+        coEvery { store.updateSchedule("test", any()) } answers {
+            if (stored.scheduleState == AutomationScheduleState.IDLE && !failedOnce) {
+                failedOnce = true
+                throw AutomationStoreUnavailableException(retryAfter = 30.seconds)
+            }
+            secondArg<(AutomationScheduleData) -> AutomationScheduleData>()(stored)
+        }
+        coEvery { preparer.prepare(any(), any(), any(), any()) } returns SchedulePrepareResult.Skip
+        every { triggerProcessor.getTriggerResults() } answers {
+            flowOf(
+                TriggerResult(
+                    scheduleId = "test",
+                    triggerExecutionType = TriggerExecutionType.EXECUTION,
+                    triggerInfo = TriggeringInfo(null, clock.currentTime)
+                )
+            )
+        }
+
+        engine.start()
+        advanceUntilIdle()
+
+        assertTrue(failedOnce)
+        coVerify(exactly = 1) { preparer.prepare(any(), any(), any(), any()) }
+    }
+
+    @Test
+    public fun testRetriedTriggerResultsPrepareTheScheduleOnce(): TestResult = runTest {
+        val stored = ledgerScheduleData(ledgerSchedule(null), AutomationScheduleState.IDLE, triggerInfo = null)
+        storeHolding(listOf(stored))
+        val unavailableUntil = 20.seconds
+        coEvery { store.updateSchedule("test", any()) } answers {
+            val now = testScheduler.currentTime.milliseconds
+            if (stored.scheduleState == AutomationScheduleState.IDLE && now < unavailableUntil) {
+                throw AutomationStoreUnavailableException(retryAfter = unavailableUntil - now)
+            }
+            secondArg<(AutomationScheduleData) -> AutomationScheduleData>()(stored)
+        }
+        coEvery { preparer.prepare(any(), any(), any(), any()) } coAnswers {
+            delay(1.seconds)
+            SchedulePrepareResult.Skip
+        }
+        val triggerResult = TriggerResult(
+            scheduleId = "test",
+            triggerExecutionType = TriggerExecutionType.EXECUTION,
+            triggerInfo = TriggeringInfo(null, clock.currentTime)
+        )
+        every { triggerProcessor.getTriggerResults() } answers { flowOf(triggerResult, triggerResult) }
+
+        engine.start()
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { preparer.prepare(any(), any(), any(), any()) }
+    }
+
+    @Test
+    public fun testRetriedTriggerResultIsDroppedWhilePaused(): TestResult = runTest {
+        val stored = ledgerScheduleData(ledgerSchedule(null), AutomationScheduleState.IDLE, triggerInfo = null)
+        storeHolding(listOf(stored))
+        val unavailableUntil = 30.seconds
+        coEvery { store.updateSchedule("test", any()) } answers {
+            val now = testScheduler.currentTime.milliseconds
+            if (stored.scheduleState == AutomationScheduleState.IDLE && now < unavailableUntil) {
+                throw AutomationStoreUnavailableException(retryAfter = unavailableUntil - now)
+            }
+            secondArg<(AutomationScheduleData) -> AutomationScheduleData>()(stored)
+        }
+        every { triggerProcessor.getTriggerResults() } answers {
+            flowOf(
+                TriggerResult(
+                    scheduleId = "test",
+                    triggerExecutionType = TriggerExecutionType.EXECUTION,
+                    triggerInfo = TriggeringInfo(null, clock.currentTime)
+                )
+            )
+        }
+
+        engine.start()
+        runCurrent()
+        engine.setEnginePaused(true)
+        advanceUntilIdle()
+
+        assertEquals(AutomationScheduleState.IDLE, stored.scheduleState)
+        coVerify(exactly = 0) { preparer.prepare(any(), any(), any(), any()) }
+    }
+
+    @Test
+    public fun testRetryWaitsOutTheStoreFailFastInterval(): TestResult = runTest {
+        val stored = ledgerScheduleData(ledgerSchedule(null), AutomationScheduleState.IDLE, triggerInfo = null)
+        storeHolding(listOf(stored))
+        // Longer than all the retry delays together.
+        val unavailableUntil = 60.seconds
+        coEvery { store.getSchedule("test") } answers {
+            val now = testScheduler.currentTime.milliseconds
+            if (stored.scheduleState == AutomationScheduleState.TRIGGERED && now < unavailableUntil) {
+                throw AutomationStoreUnavailableException(retryAfter = unavailableUntil - now)
+            }
+            stored
+        }
+        coEvery { preparer.prepare(any(), any(), any(), any()) } returns SchedulePrepareResult.Skip
+        every { triggerProcessor.getTriggerResults() } answers {
+            flowOf(
+                TriggerResult(
+                    scheduleId = "test",
+                    triggerExecutionType = TriggerExecutionType.EXECUTION,
+                    triggerInfo = TriggeringInfo(null, clock.currentTime)
+                )
+            )
+        }
+
+        engine.start()
+        advanceUntilIdle()
+
         coVerify(exactly = 1) { preparer.prepare(any(), any(), any(), any()) }
     }
 

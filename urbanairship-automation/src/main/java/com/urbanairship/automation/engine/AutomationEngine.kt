@@ -232,7 +232,8 @@ internal class AutomationEngine(
     /**
      * Runs [block], running it again after each of [STORAGE_RETRY_DELAYS] while it fails on storage.
      *
-     * A retry reruns the whole block, so it must be safe to repeat.
+     * A wait is stretched to the fail-fast interval the store reports when that is longer, so an
+     * attempt does not land inside it. A retry reruns the whole block, so it must be safe to repeat.
      *
      * @param description What the block does, for the log.
      * @param block The step to run.
@@ -247,9 +248,10 @@ internal class AutomationEngine(
             } catch (e: Exception) {
                 // Anything else would fail the same way again, only later.
                 if (!e.isStorageFailure()) throw e
-                UALog.w(e) { "Failed to $description, retrying in $wait" }
+                val retryIn = maxOf(wait, e.storeUnavailableFor())
+                UALog.w(e) { "Failed to $description, retrying in $retryIn" }
+                delay(retryIn)
             }
-            delay(wait)
         }
         return block()
     }
@@ -441,42 +443,64 @@ internal class AutomationEngine(
         return result
     }
 
+    /**
+     * Applies a trigger result to its schedule.
+     *
+     * A storage failure is retried in the background, since dropping it would lose a one-time
+     * trigger such as app init. Only the limit read and the state write can fail, and both are safe
+     * to repeat. A retry keeps the result's original date, is dropped while the engine is paused,
+     * and starts a task only if it moved the schedule to TRIGGERED: retries for several firings
+     * wake together and would otherwise prepare the schedule concurrently.
+     *
+     * @param result The trigger result to apply.
+     */
     private suspend fun processTriggerResult(result: TriggerResult) {
         val date = clock.now()
+        var attempts = 0
 
         try {
-            when(result.triggerExecutionType) {
-                TriggerExecutionType.DELAY_CANCELLATION -> {
-                    val isOverLimit = isOverLimit(result.scheduleId)
-                    val data = updateState(result.scheduleId) {
-                        it.executionCancelled(date, isOverLimit)
+            runOrRetryInBackground("process trigger result for ${result.scheduleId}") {
+                val isRetry = attempts++ > 0
+                // The trigger processor drops results while paused; a retry does the same.
+                if (isRetry && isPaused.value) return@runOrRetryInBackground
+
+                when(result.triggerExecutionType) {
+                    TriggerExecutionType.DELAY_CANCELLATION -> {
+                        val isOverLimit = isOverLimit(result.scheduleId)
+                        val data = updateState(result.scheduleId) {
+                            it.executionCancelled(date, isOverLimit)
+                        }
+                        data?.let { preparer.cancelled(it.schedule) }
                     }
-                    data?.let { preparer.cancelled(it.schedule) }
-                }
-                TriggerExecutionType.EXECUTION -> {
-                    // `triggered` is a no-op unless the schedule is idle, so capture
-                    // whether this call is the one that moved it into TRIGGERED. A
-                    // redundant trigger result leaves the state alone and records nothing.
-                    var didTrigger = false
-                    val isOverLimit = isOverLimit(result.scheduleId)
-                    val updated = updateState(result.scheduleId) { data ->
-                        val wasIdle = data.scheduleState == AutomationScheduleState.IDLE
-                        data.triggered(result.triggerInfo, date, isOverLimit).also {
-                            didTrigger = wasIdle &&
-                                    it.scheduleState == AutomationScheduleState.TRIGGERED
+                    TriggerExecutionType.EXECUTION -> {
+                        // `triggered` is a no-op unless the schedule is idle, so capture
+                        // whether this call is the one that moved it into TRIGGERED. A
+                        // redundant trigger result leaves the state alone and records nothing.
+                        var didTrigger = false
+                        val isOverLimit = isOverLimit(result.scheduleId)
+                        val updated = updateState(result.scheduleId) { data ->
+                            val wasIdle = data.scheduleState == AutomationScheduleState.IDLE
+                            data.triggered(result.triggerInfo, date, isOverLimit).also {
+                                didTrigger = wasIdle &&
+                                        it.scheduleState == AutomationScheduleState.TRIGGERED
+                            }
+                        }
+
+                        if (didTrigger && updated != null) {
+                            ledger.recordTriggered(
+                                scheduleId = updated.schedule.identifier,
+                                sharedId = updated.schedule.ledgerConfig?.sharedId,
+                                triggerId = result.triggerInfo.triggerId
+                            )
+                        }
+                        if (didTrigger || !isRetry) {
+                            startTaskToProcessTriggeredSchedule(result.scheduleId)
                         }
                     }
-
-                    if (didTrigger && updated != null) {
-                        ledger.recordTriggered(
-                            scheduleId = updated.schedule.identifier,
-                            sharedId = updated.schedule.ledgerConfig?.sharedId,
-                            triggerId = result.triggerInfo.triggerId
-                        )
-                    }
-                    startTaskToProcessTriggeredSchedule(result.scheduleId)
                 }
             }
+        } catch (ex: CancellationException) {
+            throw ex
         } catch (ex: Exception) {
             UALog.e(ex) { "Failed to process trigger result $result" }
         }

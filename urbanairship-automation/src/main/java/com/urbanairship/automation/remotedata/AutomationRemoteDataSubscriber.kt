@@ -161,6 +161,7 @@ internal class AutomationRemoteDataSubscriber (
         }
 
         val contactID = payload.remoteDataInfo?.contactId
+        val generation = sourceInfoStore.currentGeneration()
         val lastSourceInfo = sourceInfoStore.getSourceInfo(source, contactID)
 
         val failureResolution = resolveFailedSchedules(
@@ -213,7 +214,7 @@ internal class AutomationRemoteDataSubscriber (
             engine.upsertSchedules(toUpsert)
         }
 
-        sourceInfoStore.setSourceInfo(currentSourceInfo, source, contactID)
+        sourceInfoStore.setSourceInfo(currentSourceInfo, source, contactID, generation)
     }
 
     /**

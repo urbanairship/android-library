@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.cancellation.CancellationException
 
 internal class AutomationTriggerProcessor(
     private val store: TriggerStoreInterface,
@@ -74,7 +75,14 @@ internal class AutomationTriggerProcessor(
     suspend fun restoreSchedules(datas: List<AutomationScheduleData>): Unit = withContext(dispatcher) {
         updateSchedules(datas)
         val activeSchedules = datas.map { it.schedule.identifier }
-        store.deleteTriggersExcluding(activeSchedules)
+        // Orphaned rows are retried on the next restore; throwing would make the caller rerun the update.
+        try {
+            store.deleteTriggersExcluding(activeSchedules)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            UALog.e(e) { "Failed to delete triggers of removed schedules" }
+        }
     }
 
     /**
@@ -83,6 +91,7 @@ internal class AutomationTriggerProcessor(
     suspend fun updateSchedules(datas: List<AutomationScheduleData>): Unit = withContext(dispatcher) {
         val sorted = datas.sortedWith(compareBy { it.schedule.priority })
 
+        val storedProgress = readStoredProgress(sorted)
         val allNewTriggers = mutableListOf<PreparedTrigger>()
 
         for (data in sorted) {
@@ -105,7 +114,8 @@ internal class AutomationTriggerProcessor(
                     new.add(existing)
                 } else {
                     val prepared = makePreparedTrigger(schedule, trigger,
-                        TriggerExecutionType.EXECUTION
+                        TriggerExecutionType.EXECUTION,
+                        storedProgress[schedule.identifier]?.get(trigger.id)
                     )
                     new.add(prepared)
                     allNewTriggers.add(prepared)
@@ -127,7 +137,8 @@ internal class AutomationTriggerProcessor(
                     new.add(existing)
                 } else {
                     val prepared = makePreparedTrigger(schedule, trigger,
-                        TriggerExecutionType.DELAY_CANCELLATION
+                        TriggerExecutionType.DELAY_CANCELLATION,
+                        storedProgress[schedule.identifier]?.get(trigger.id)
                     )
                     new.add(prepared)
                     allNewTriggers.add(prepared)
@@ -156,6 +167,41 @@ internal class AutomationTriggerProcessor(
                 ingestEvent(event, allNewTriggers, isReplay = true)
             }
         }
+    }
+
+    /**
+     * Reads the stored progress of every trigger [updateSchedules] will create for [datas].
+     *
+     * Runs before anything changes, so a failed read leaves the processor as it was and the update
+     * safe to repeat. The read throws rather than defaulting: fresh progress would later overwrite
+     * the stored one.
+     *
+     * @param datas The schedules being updated.
+     * @return Stored progress by schedule ID, then trigger ID; absent when none is stored.
+     */
+    private suspend fun readStoredProgress(
+        datas: List<AutomationScheduleData>
+    ): Map<String, Map<String, TriggerData>> = datas.associate { data ->
+        val schedule = data.schedule
+        val prepared = preparedTriggers[schedule.identifier].orEmpty().map { it.trigger.id }.toSet()
+        val triggers = schedule.triggers + (schedule.delay?.cancellationTriggers ?: emptyList())
+        schedule.identifier to triggers
+            .filter { it.id !in prepared }
+            .mapNotNull { trigger ->
+                store.getTrigger(schedule.identifier, trigger.id)?.let { trigger.id to it }
+            }
+            .toMap()
+    }
+
+    /**
+     * Drops every schedule's triggers from memory without touching the store, for when the stored
+     * schedules were wiped.
+     *
+     * Schedules added again afterwards get fresh triggers, so the event history is replayed to them.
+     */
+    suspend fun forgetSchedules(): Unit = withContext(dispatcher) {
+        preparedTriggers.clear()
+        scheduleGroups.clear()
     }
 
     suspend fun cancel(scheduleIds: List<String>): Unit = withContext(dispatcher) {
@@ -226,7 +272,14 @@ internal class AutomationTriggerProcessor(
             emit(result)
         }
 
-        store.upsertTriggers(results.map { it.triggerData })
+        // The progress stays in memory; throwing would make callers repeat the state change and process this event twice.
+        try {
+            store.upsertTriggers(results.map { it.triggerData })
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            UALog.e(e) { "Failed to save trigger progress for $scheduleId" }
+        }
     }
 
     private suspend fun emit(result: TriggerResult) {
@@ -237,19 +290,16 @@ internal class AutomationTriggerProcessor(
         triggerResultsFlow.emit(result)
     }
 
-    private suspend fun makePreparedTrigger(
+    private fun makePreparedTrigger(
         schedule: AutomationSchedule,
         trigger: AutomationTrigger,
-        type: TriggerExecutionType
+        type: TriggerExecutionType,
+        storedProgress: TriggerData?
     ) : PreparedTrigger {
-        // A failed read throws: fresh data here would later overwrite the stored progress.
-        val triggerData = store.getTrigger(schedule.identifier, trigger.id)
-            ?: TriggerData(schedule.identifier, trigger.id)
-
         return PreparedTrigger(
             scheduleId = schedule.identifier,
             executionType = type,
-            triggerData = triggerData,
+            triggerData = storedProgress ?: TriggerData(schedule.identifier, trigger.id),
             trigger = trigger,
             startDate = schedule.startDate,
             endDate = schedule.endDate,
