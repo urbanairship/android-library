@@ -20,6 +20,9 @@ internal object SubscriptionsOutcomeResolver {
      * `privacy_disabled`), the outcome is ignored, not queued. The caller has checked that the
      * controller itself is loaded.
      *
+     * Scope names are not checked here. A contact edit with an unknown scope resolves like any
+     * other, and the provider ignores the whole edit when it applies it.
+     *
      * @return The edit to apply, or `null` when there is nothing to do: the command is `refresh`,
      * the outcome has a bad value, or its kind of list is not loaded.
      */

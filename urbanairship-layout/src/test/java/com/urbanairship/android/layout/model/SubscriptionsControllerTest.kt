@@ -25,6 +25,9 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -34,6 +37,8 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -53,7 +58,13 @@ public class SubscriptionsControllerTest {
         val stream = Channel<Result<SubscriptionsSnapshot>>(Channel.UNLIMITED)
         val refreshes = mutableListOf<Set<SubscriptionsListType>>()
 
-        override val snapshots: Flow<Result<SubscriptionsSnapshot>> = stream.receiveAsFlow()
+        /** Whether the controller stopped collecting, as cancelling its stream does. */
+        var collectionEnded = false
+            private set
+
+        override val snapshots: Flow<Result<SubscriptionsSnapshot>> = stream
+            .receiveAsFlow()
+            .onCompletion { collectionEnded = true }
 
         override fun refresh(types: Set<SubscriptionsListType>) {
             refreshes += types
@@ -73,27 +84,12 @@ public class SubscriptionsControllerTest {
     private val state = SharedState<State.Subscriptions>(State.Subscriptions.Loading("sub"))
     private val snapshot = SubscriptionsSnapshot(channel = ListState.Loaded(setOf("alerts")))
 
-    private lateinit var controller: SubscriptionsController
+    /** Created on first use, so a test that builds its own controllers has no other listening for refreshes. */
+    private val controller: SubscriptionsController by lazy { makeController() }
 
     @Before
     public fun setUp() {
         Dispatchers.setMain(testDispatcher)
-
-        val environment: ModelEnvironment = mockk(relaxed = true) {
-            every { modelScope } returns testScope
-            every { layoutState } returns LayoutState.EMPTY
-            every { layoutEvents } returns events
-            every { subscriptionsProvider } returns provider
-        }
-
-        controller = SubscriptionsController(
-            viewInfo = mockk<SubscriptionsControllerInfo>(relaxed = true) { every { identifier } returns "sub" },
-            view = mockView,
-            subscriptionsState = state,
-            environment = environment,
-            properties = ModelProperties(pagerPageId = null)
-        )
-        testScope.runCurrent()
     }
 
     @After
@@ -101,8 +97,30 @@ public class SubscriptionsControllerTest {
         Dispatchers.resetMain()
     }
 
-    private fun createView() {
-        controller.createView(mockk<Context>(relaxed = true), mockk<ViewEnvironment>(relaxed = true), ItemProperties(size = null))
+    /** A controller in [subscriptionsState], inside async content whose release is [isParentReleased]. */
+    private fun makeController(
+        isParentReleased: StateFlow<Boolean>? = null,
+        subscriptionsState: SharedState<State.Subscriptions> = state
+    ): SubscriptionsController {
+        val environment: ModelEnvironment = mockk(relaxed = true) {
+            every { modelScope } returns testScope
+            every { layoutState } returns LayoutState.EMPTY
+            every { layoutEvents } returns events
+            every { subscriptionsProvider } returns provider
+        }
+
+        return SubscriptionsController(
+            viewInfo = mockk<SubscriptionsControllerInfo>(relaxed = true) { every { identifier } returns "sub" },
+            view = mockView,
+            subscriptionsState = subscriptionsState,
+            isParentReleased = isParentReleased,
+            environment = environment,
+            properties = ModelProperties(pagerPageId = null)
+        ).also { testScope.runCurrent() }
+    }
+
+    private fun createView(target: SubscriptionsController = controller) {
+        target.createView(mockk<Context>(relaxed = true), mockk<ViewEnvironment>(relaxed = true), ItemProperties(size = null))
         testScope.runCurrent()
     }
 
@@ -116,6 +134,7 @@ public class SubscriptionsControllerTest {
 
     @Test
     public fun testNothingLoadsUntilTheViewIsCreated() {
+        controller
         assertEquals(0, provider.sessions.size)
         assertEquals(State.Subscriptions.Loading("sub"), state.changes.value)
     }
@@ -289,4 +308,145 @@ public class SubscriptionsControllerTest {
         assertEquals(emptyList<Set<SubscriptionsListType>>(), provider.sessions[0].refreshes)
         assertEquals(listOf(setOf(SubscriptionsListType.CHANNEL)), provider.sessions[1].refreshes)
     }
+
+    // region Release of the async content the controller is in
+
+    @Test
+    public fun testReleasingTheParentEndsTheStreamAndLeavesTheStateAlone() {
+        val released = MutableStateFlow(false)
+        val target = makeController(released)
+        createView(target)
+        provider.sessions[0].stream.trySend(Result.success(snapshot))
+        testScope.runCurrent()
+        assertFalse(provider.sessions[0].collectionEnded)
+
+        released.value = true
+        testScope.runCurrent()
+
+        assertTrue(provider.sessions[0].collectionEnded)
+        // A cancelled stream is not a failure, so it does not write an error.
+        assertEquals(State.Subscriptions.Loaded("sub", snapshot), state.changes.value)
+
+        // Nothing sent to the old session reaches the state any more.
+        val next = snapshot.copy(channel = ListState.Loaded(setOf("promos")))
+        provider.sessions[0].stream.trySend(Result.success(next))
+        provider.sessions[0].stream.trySend(Result.failure(SubscriptionsException(SubscriptionsError.FAILED)))
+        testScope.runCurrent()
+        assertEquals(State.Subscriptions.Loaded("sub", snapshot), state.changes.value)
+    }
+
+    @Test
+    public fun testReleasingTheParentWhileLoadingEndsTheStream() {
+        val released = MutableStateFlow(false)
+        createView(makeController(released))
+
+        released.value = true
+        testScope.runCurrent()
+
+        assertTrue(provider.sessions[0].collectionEnded)
+        assertEquals(State.Subscriptions.Loading("sub"), state.changes.value)
+    }
+
+    @Test
+    public fun testAReleasedControllerIgnoresRefreshes() {
+        val released = MutableStateFlow(false)
+        createView(makeController(released))
+        provider.sessions[0].stream.trySend(Result.success(snapshot))
+        testScope.runCurrent()
+
+        released.value = true
+        testScope.runCurrent()
+        refreshEvent("sub")
+        refreshEvent("sub", setOf(SubscriptionsListType.CHANNEL))
+
+        assertEquals(emptyList<Set<SubscriptionsListType>>(), provider.sessions[0].refreshes)
+    }
+
+    @Test
+    public fun testAReleasedControllerInErrorDoesNotRestartOnRefresh() {
+        val released = MutableStateFlow(false)
+        createView(makeController(released))
+        provider.sessions[0].stream.trySend(Result.failure(SubscriptionsException(SubscriptionsError.FAILED)))
+        testScope.runCurrent()
+
+        released.value = true
+        testScope.runCurrent()
+        refreshEvent("sub")
+
+        assertEquals(1, provider.sessions.size)
+        assertEquals(State.Subscriptions.Error("sub", SubscriptionsError.FAILED), state.changes.value)
+    }
+
+    @Test
+    public fun testAReleasedControllerDoesNotLoadWhenItsViewIsCreated() {
+        // Nested async content can be built after the content around it was replaced.
+        val target = makeController(MutableStateFlow(true))
+
+        createView(target)
+
+        assertEquals(0, provider.sessions.size)
+        assertEquals(State.Subscriptions.Loading("sub"), state.changes.value)
+    }
+
+    @Test
+    public fun testAControllerDoesNotLoadOnceItsParentIsReleasedEvenBeforeTheReleaseIsHandled() {
+        val released = MutableStateFlow(false)
+        val target = makeController(released)
+
+        // The controller reacts to a release a dispatch later; loading must not wait for that.
+        released.value = true
+        createView(target)
+
+        assertEquals(0, provider.sessions.size)
+        assertEquals(State.Subscriptions.Loading("sub"), state.changes.value)
+    }
+
+    @Test
+    public fun testAControllerInTheStaticTreeKeepsItsStream() {
+        createView(makeController(isParentReleased = null))
+
+        refreshEvent("sub")
+
+        assertEquals(1, provider.sessions.size)
+        assertFalse(provider.sessions[0].collectionEnded)
+    }
+
+    @Test
+    public fun testAReplacedControllerCannotTouchTheStateItSharesWithItsReplacement() {
+        // Rebuilt content gets the same state back from the layout's state storage.
+        val replacedRelease = MutableStateFlow(false)
+        val replaced = makeController(replacedRelease)
+        createView(replaced)
+        provider.sessions[0].stream.trySend(Result.success(snapshot))
+        testScope.runCurrent()
+
+        // The content is replaced: the old controller's owner is released, then the new one loads.
+        replacedRelease.value = true
+        testScope.runCurrent()
+        val replacement = makeController(MutableStateFlow(false))
+        createView(replacement)
+        val fresh = snapshot.copy(channel = ListState.Loaded(setOf("fresh")))
+        provider.sessions[1].stream.trySend(Result.success(fresh))
+        testScope.runCurrent()
+        assertEquals(State.Subscriptions.Loaded("sub", fresh), state.changes.value)
+
+        // Neither a late result nor a failure on the old session overwrites it.
+        provider.sessions[0].stream.trySend(Result.success(snapshot))
+        provider.sessions[0].stream.trySend(Result.failure(SubscriptionsException(SubscriptionsError.FAILED)))
+        testScope.runCurrent()
+        assertEquals(State.Subscriptions.Loaded("sub", fresh), state.changes.value)
+
+        // A refresh reaches only the replacement. Both listen for the same identifier.
+        refreshEvent("sub", setOf(SubscriptionsListType.CHANNEL))
+        assertEquals(emptyList<Set<SubscriptionsListType>>(), provider.sessions[0].refreshes)
+        assertEquals(listOf(setOf(SubscriptionsListType.CHANNEL)), provider.sessions[1].refreshes)
+
+        // And when the replacement is in error, one refresh starts one new stream, not two.
+        provider.sessions[1].stream.trySend(Result.failure(SubscriptionsException(SubscriptionsError.FAILED)))
+        testScope.runCurrent()
+        refreshEvent("sub")
+        assertEquals(3, provider.sessions.size)
+    }
+
+    // endregion
 }

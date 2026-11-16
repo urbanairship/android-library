@@ -15,9 +15,7 @@ import com.urbanairship.android.layout.environment.VideoControlState
 import com.urbanairship.android.layout.environment.VideoGroupBroadcastChannel
 import com.urbanairship.android.layout.environment.makeThomasState
 import com.urbanairship.android.layout.info.AsyncViewControllerInfo
-import com.urbanairship.android.layout.info.SubscriptionsControllerInfo
 import com.urbanairship.android.layout.info.BasicToggleLayoutInfo
-import java.util.UUID
 import com.urbanairship.android.layout.info.ButtonLayoutInfo
 import com.urbanairship.android.layout.info.CheckboxControllerInfo
 import com.urbanairship.android.layout.info.CheckboxInfo
@@ -53,6 +51,7 @@ import com.urbanairship.android.layout.info.StackImageButtonInfo
 import com.urbanairship.android.layout.info.StackImageViewInfo
 import com.urbanairship.android.layout.info.StateControllerInfo
 import com.urbanairship.android.layout.info.StoryIndicatorInfo
+import com.urbanairship.android.layout.info.SubscriptionsControllerInfo
 import com.urbanairship.android.layout.info.TextInputInfo
 import com.urbanairship.android.layout.info.ToggleInfo
 import com.urbanairship.android.layout.info.VideoControllerInfo
@@ -61,7 +60,6 @@ import com.urbanairship.android.layout.info.ViewInfo
 import com.urbanairship.android.layout.info.WebViewInfo
 import com.urbanairship.android.layout.model.AnyModel
 import com.urbanairship.android.layout.model.AsyncLayoutModel
-import com.urbanairship.android.layout.model.SubscriptionsController
 import com.urbanairship.android.layout.model.BasicToggleLayoutModel
 import com.urbanairship.android.layout.model.ButtonLayoutModel
 import com.urbanairship.android.layout.model.CheckboxController
@@ -94,6 +92,7 @@ import com.urbanairship.android.layout.model.StackImageButtonModel
 import com.urbanairship.android.layout.model.StackImageViewModel
 import com.urbanairship.android.layout.model.StateController
 import com.urbanairship.android.layout.model.StoryIndicatorModel
+import com.urbanairship.android.layout.model.SubscriptionsController
 import com.urbanairship.android.layout.model.TextInputModel
 import com.urbanairship.android.layout.model.ToggleModel
 import com.urbanairship.android.layout.model.VerticalScrollLayoutModel
@@ -104,6 +103,7 @@ import com.urbanairship.android.layout.property.ViewType
 import com.urbanairship.android.layout.property.choose
 import com.urbanairship.android.layout.util.ShuffleKey
 import com.urbanairship.android.layout.util.shuffledIf
+import java.util.UUID
 import kotlinx.coroutines.flow.StateFlow
 
 internal class ModelFactoryException(message: String) : Exception(message)
@@ -806,6 +806,7 @@ internal class ThomasModelFactory : ModelFactory {
                 view = children.first().first,
                 subscriptionsState = environment.layoutState.subscriptions
                     ?: throw ModelFactoryException("Required subscriptions state was null for SubscriptionsController!"),
+                isParentReleased = scopeOwner?.isReleased,
                 environment = environment,
                 properties = properties
             )

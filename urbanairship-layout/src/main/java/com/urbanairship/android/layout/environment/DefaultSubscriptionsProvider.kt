@@ -374,20 +374,44 @@ private fun editAirshipChannel(edit: SubscriptionsEdit.Channel) {
 }
 
 private fun editAirshipContact(edit: SubscriptionsEdit.Contact) {
-    val scopes = edit.scopes.mapNotNull { name ->
-        try {
-            Scope.fromJson(JsonValue.wrap(name))
-        } catch (_: JsonException) {
-            UALog.w { "Ignoring unrecognized scope '$name' for subscription list ${edit.listId}" }
-            null
-        }
-    }
-
-    if (scopes.isEmpty() || scopes.size != edit.scopes.size) return
+    val scopes = parseContactScopes(edit) ?: return
 
     Airship.contact.editSubscriptionLists {
         scopes.forEach { scope ->
             if (edit.subscribe) subscribe(edit.listId, scope) else unsubscribe(edit.listId, scope)
         }
     }
+}
+
+/**
+ * The scopes [edit] names, or `null` when the edit must be ignored.
+ *
+ * One scope the SDK doesn't recognize ignores the whole edit, on every platform. The rest are not
+ * applied: the scene asked for all of them together, and a toggle decides from all of them.
+ */
+internal fun parseContactScopes(edit: SubscriptionsEdit.Contact): List<Scope>? {
+    val unrecognized = mutableListOf<String>()
+    val scopes = edit.scopes.mapNotNull { name ->
+        try {
+            Scope.fromJson(JsonValue.wrap(name))
+        } catch (_: JsonException) {
+            unrecognized += name
+            null
+        }
+    }
+
+    if (unrecognized.isNotEmpty()) {
+        UALog.w {
+            "Ignoring the subscription edit for list ${edit.listId}, " +
+                "unrecognized scopes: ${unrecognized.joinToString()}"
+        }
+        return null
+    }
+
+    if (scopes.isEmpty()) {
+        UALog.w { "Ignoring the subscription edit for list ${edit.listId}, it names no scopes" }
+        return null
+    }
+
+    return scopes
 }

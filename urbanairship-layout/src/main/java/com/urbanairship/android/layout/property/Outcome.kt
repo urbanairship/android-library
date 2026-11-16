@@ -353,7 +353,11 @@ internal sealed class Outcome : Identifiable {
                 override val listType = SubscriptionsListType.CHANNEL
             }
 
-            /** A contact list is held per scope, so it names the [scopes] to change. */
+            /**
+             * A contact list is held per scope, so it names the [scopes] to change. A name the SDK
+             * doesn't recognize is not rejected when decoding. The command is ignored as a whole
+             * when it is applied, not applied for the other scopes.
+             */
             data class Contact(override val listId: String, val scopes: Set<String>) : Target() {
                 override val listType = SubscriptionsListType.CONTACT
             }
@@ -368,7 +372,11 @@ internal sealed class Outcome : Identifiable {
                         SubscriptionsListType.CHANNEL -> Channel(listId)
                         SubscriptionsListType.CONTACT -> Contact(
                             listId = listId,
-                            scopes = content.require("scopes").requireList().map { it.requireString() }.toSet()
+                            scopes = content
+                                .require("scopes")
+                                .requireList()
+                                .map { it.requireString().lowercase() }
+                                .toSet()
                         )
                     }
                 }

@@ -95,7 +95,7 @@ public class SubscriptionsOutcomeResolverTest {
     }
 
     @Test
-    public fun testUnknownScopesAreLeftForTheProviderToSkip() {
+    public fun testUnknownScopesAreLeftForTheProviderToRejectTheWholeEdit() {
         assertEquals(
             SubscriptionsEdit.Contact("news", setOf("fax"), true),
             resolve(Command.Subscribe(contact(setOf("fax"))))

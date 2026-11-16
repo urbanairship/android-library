@@ -18,8 +18,10 @@ import com.urbanairship.android.layout.info.SubscriptionsControllerInfo
 import com.urbanairship.android.layout.property.Direction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
@@ -35,11 +37,17 @@ import kotlinx.coroutines.launch
  * A `refresh` outcome that names this controller acts on the status: in `error` it starts a new
  * stream, whatever kinds it names; in `loading` it does nothing, since the first load is in
  * flight; in `loaded` it asks this controller's own session to read the kinds again.
+ *
+ * Inside async content, the controller lives only as long as that content's scope owner. Once
+ * [isParentReleased] turns `true` it cancels its stream and stops answering refreshes, and from
+ * then on it neither loads nor refreshes, so it can't touch a state a newer build shares with it.
  */
 internal class SubscriptionsController(
     viewInfo: SubscriptionsControllerInfo,
     val view: AnyModel,
     private val subscriptionsState: SharedState<State.Subscriptions>,
+    /** Whether the async content this controller is in was replaced, or `null` in the static tree. */
+    private val isParentReleased: StateFlow<Boolean>? = null,
     environment: ModelEnvironment,
     properties: ModelProperties
 ) : BaseModel<View, SubscriptionsControllerInfo, BaseModel.Listener>(
@@ -50,16 +58,35 @@ internal class SubscriptionsController(
 
     private val identifier = viewInfo.identifier
     private var stream: Job? = null
+    private val eventsListener: Job
 
     /** The session of the active stream. A refresh reaches only this controller's. */
     private var session: SubscriptionsUpdates? = null
 
     init {
-        environment.layoutEvents
+        eventsListener = environment.layoutEvents
             .filterIsInstance<LayoutEvent.SubscriptionsRefresh>()
             .filter { it.identifier == identifier }
             .onEach { refresh(it.types) }
             .launchIn(modelScope)
+
+        isParentReleased?.let { released ->
+            modelScope.launch {
+                released.first { it }
+                release()
+            }
+        }
+    }
+
+    /** Read at the moment of use, since [release] runs a dispatch after the owner is released. */
+    private val isReleased: Boolean
+        get() = isParentReleased?.value == true
+
+    private fun release() {
+        eventsListener.cancel()
+        stream?.cancel()
+        stream = null
+        session = null
     }
 
     /** Wraps a view without resizing it, so what it wraps answers for it. */
@@ -79,6 +106,8 @@ internal class SubscriptionsController(
      * What a `refresh` outcome does. [types] is `null` for every kind of list.
      */
     fun refresh(types: Set<SubscriptionsListType>?) {
+        if (isReleased) return
+
         when (subscriptionsState.changes.value) {
             is State.Subscriptions.Error -> load()
             is State.Subscriptions.Loading ->
@@ -96,6 +125,8 @@ internal class SubscriptionsController(
 
     /** Starts loading unless a stream is already active, including a first load still in flight. */
     fun load() {
+        // Before anything is written: a released controller must not touch a state it shares.
+        if (isReleased) return
         if (stream?.isActive == true) return
 
         subscriptionsState.update { State.Subscriptions.Loading(identifier) }

@@ -66,7 +66,10 @@ internal sealed class SubscriptionsEdit {
         override val listType = SubscriptionsListType.CHANNEL
     }
 
-    /** [scopes] are the scope names from the scene. The provider maps them and skips unknown ones. */
+    /**
+     * [scopes] are the scope names from the scene. The provider maps them, and ignores the whole
+     * edit if any of them is unknown, rather than applying the rest.
+     */
     data class Contact(
         val listId: String,
         val scopes: Set<String>,
@@ -118,8 +121,11 @@ internal interface SubscriptionsProvider {
     fun updates(): SubscriptionsUpdates
 
     /**
-     * Applies an already validated edit. Fire-and-forget: the effect is seen as a new snapshot on
+     * Applies an edit the scene asked for. Fire-and-forget: the effect is seen as a new snapshot on
      * every session.
+     *
+     * A contact edit that names a scope the SDK doesn't recognize is ignored as a whole, and
+     * logged. Nothing is applied for the scopes that are recognized.
      */
     fun apply(edit: SubscriptionsEdit)
 }

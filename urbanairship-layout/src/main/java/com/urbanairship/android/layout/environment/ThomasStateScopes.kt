@@ -10,6 +10,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.dropWhile
@@ -41,11 +42,11 @@ internal class ThomasStateScopes {
         private val children = mutableListOf<Owner>()
 
         /** Whether this owner has been released; adding scopes to it from then on does nothing. */
-        var isReleased: Boolean = parent?.isReleased == true
-            private set
+        private val _isReleased = MutableStateFlow(parent?.isReleased?.value == true)
+        val isReleased: StateFlow<Boolean> = _isReleased.asStateFlow()
 
         init {
-            if (!isReleased) parent?.children?.add(this)
+            if (!isReleased.value) parent?.children?.add(this)
         }
 
         /**
@@ -65,8 +66,8 @@ internal class ThomasStateScopes {
          * tree or an owner that hasn't been released still does.
          */
         fun release() {
-            if (isReleased) return
-            isReleased = true
+            if (isReleased.value) return
+            _isReleased.value = true
             children.forEach(Owner::release)
             children.clear()
             _scopes.update { all ->
@@ -102,7 +103,7 @@ internal class ThomasStateScopes {
      * @param owner The async content build that uses [scope], or `null` for the static tree, which never lets go.
      */
     fun add(scope: StateFlow<ThomasState>, owner: Owner? = null) {
-        if (owner?.isReleased == true) return
+        if (owner?.isReleased?.value == true) return
         _scopes.update { all ->
             val users = all[scope].orEmpty()
             if (owner in users) all else all + (scope to (users + owner))
