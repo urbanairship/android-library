@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Rect
 import android.os.Build
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -33,6 +34,7 @@ import com.urbanairship.android.layout.util.ResourceUtils
 import com.urbanairship.android.layout.util.WindowPixels
 import com.urbanairship.android.layout.widget.ClippableFrameLayout
 import com.urbanairship.android.layout.widget.ConstrainedFrameLayout
+import com.urbanairship.android.layout.widget.FocusRing
 
 internal class ModalView(
     context: Context,
@@ -142,6 +144,7 @@ internal class ModalView(
 
         applyConstraints()
         EnvironmentConditionsWatcher(this, model) { onEnvironmentConditionsChanged() }
+        FocusRing.install(this)
 
         if (viewEnvironment.isIgnoringSafeAreas) {
             setOnApplyWindowInsetsListener(modalFrame) { _: View, insets: WindowInsetsCompat ->
@@ -149,6 +152,9 @@ internal class ModalView(
             }
         }
     }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+        super.dispatchKeyEvent(event) || dispatchScenePagerKey(event)
 
     /** Sizes and positions the modal frame against the current window. */
     private fun applyConstraints() {

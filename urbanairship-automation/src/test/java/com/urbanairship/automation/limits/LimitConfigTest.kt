@@ -4,6 +4,7 @@ package com.urbanairship.automation.limits
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.urbanairship.audience.TimeSpan
+import com.urbanairship.json.JsonException
 import com.urbanairship.json.JsonValue
 import java.time.Instant
 import junit.framework.TestCase.assertEquals
@@ -25,20 +26,29 @@ public class LimitConfigTest {
     private val sharedId = "group-1"
     private val now: Instant = Instant.ofEpochMilli(10_000)
 
-    private val context = LedgerLimitContext(scheduleId = scheduleId, currentSharedId = sharedId)
+    private val currentVariantAudienceId = "iteration-2"
+    private val pastVariantAudienceId = "iteration-1"
+
+    private val context = LedgerLimitContext(
+        scheduleId = scheduleId,
+        currentSharedIds = setOf(sharedId),
+        currentVariantAudienceId = currentVariantAudienceId
+    )
 
     private fun execution(
         scheduleId: String = this.scheduleId,
-        sharedId: String? = null,
+        sharedIds: List<String> = emptyList(),
         triggerId: String? = null,
+        variantAudienceId: String? = null,
         timestamp: Instant = now,
         count: Int? = null,
         result: LedgerExecutionResult = LedgerExecutionResult.SUCCEEDED,
         cancel: Boolean? = null
     ): LedgerEvent = LedgerEvent.Execution(
         scheduleId = scheduleId,
-        sharedId = sharedId,
+        sharedIds = sharedIds.ifEmpty { null },
         triggerId = triggerId,
+        variantAudienceId = variantAudienceId,
         timestamp = timestamp,
         count = count,
         result = result,
@@ -143,7 +153,7 @@ public class LimitConfigTest {
     public fun testExcludeOtherSchedules() {
         val events = listOf(
             execution(scheduleId = scheduleId),
-            execution(scheduleId = otherScheduleId, sharedId = sharedId)
+            execution(scheduleId = otherScheduleId, sharedIds = listOf(sharedId))
         )
         val exclude = ExclusionSet(listOf(ExclusionRule(source = LedgerSource.OtherSchedules)))
         // Only the own-schedule execution remains counted.
@@ -155,7 +165,7 @@ public class LimitConfigTest {
     public fun testExcludeOwnSchedule() {
         val events = listOf(
             execution(scheduleId = scheduleId),
-            execution(scheduleId = otherScheduleId, sharedId = sharedId)
+            execution(scheduleId = otherScheduleId, sharedIds = listOf(sharedId))
         )
         val exclude = ExclusionSet(listOf(ExclusionRule(source = LedgerSource.OwnSchedule)))
         assertTrue(isOverLimit(limit = 1U, events = events, exclude = exclude))
@@ -166,7 +176,7 @@ public class LimitConfigTest {
     public fun testExcludeSpecificSchedule() {
         val events = listOf(
             execution(scheduleId = scheduleId),
-            execution(scheduleId = otherScheduleId, sharedId = sharedId)
+            execution(scheduleId = otherScheduleId, sharedIds = listOf(sharedId))
         )
         val exclude = ExclusionSet(
             listOf(ExclusionRule(source = LedgerSource.Schedule(otherScheduleId)))
@@ -285,8 +295,8 @@ public class LimitConfigTest {
     @Test
     public fun testExcludeCurrentSharedGroup() {
         val events = listOf(
-            execution(sharedId = sharedId),
-            execution(sharedId = "other-group")
+            execution(sharedIds = listOf(sharedId)),
+            execution(sharedIds = listOf("other-group"))
         )
         val exclude = ExclusionSet(
             listOf(
@@ -304,9 +314,9 @@ public class LimitConfigTest {
     @Test
     public fun testExcludeNotCurrentSharedGroup() {
         val events = listOf(
-            execution(sharedId = sharedId),
-            execution(sharedId = "stale-group"),
-            execution(sharedId = null)
+            execution(sharedIds = listOf(sharedId)),
+            execution(sharedIds = listOf("stale-group")),
+            execution(sharedIds = emptyList())
         )
         val exclude = ExclusionSet(
             listOf(
@@ -325,8 +335,8 @@ public class LimitConfigTest {
     @Test
     public fun testExcludeSharedGroupById() {
         val events = listOf(
-            execution(sharedId = sharedId),
-            execution(sharedId = "target-group")
+            execution(sharedIds = listOf(sharedId)),
+            execution(sharedIds = listOf("target-group"))
         )
         val exclude = ExclusionSet(
             listOf(
@@ -340,6 +350,172 @@ public class LimitConfigTest {
         )
         assertTrue(isOverLimit(limit = 1U, events = events, exclude = exclude))
         assertFalse(isOverLimit(limit = 2U, events = events, exclude = exclude))
+    }
+
+    @Test
+    public fun testCurrentMatchesOnPartialOverlap() {
+        // The schedule is in `group-1`; the event was recorded while its
+        // schedule was in `group-1` and another. Sharing one group makes it
+        // current.
+        val event = execution(sharedIds = listOf(sharedId, "other-group"))
+        val rule = ExclusionRule(
+            source = LedgerSource.AnySchedule,
+            match = LedgerEventMatch.Execution(sharedGroup = SharedGroupMatch.Current)
+        )
+
+        assertTrue(rule.matches(event, context))
+    }
+
+    @Test
+    public fun testNotCurrentNeedsEveryGroupToDiffer() {
+        val overlapping = execution(sharedIds = listOf(sharedId, "other-group"))
+        val disjoint = execution(sharedIds = listOf("other-group", "third-group"))
+        val rule = ExclusionRule(
+            source = LedgerSource.AnySchedule,
+            match = LedgerEventMatch.Execution(sharedGroup = SharedGroupMatch.NotCurrent)
+        )
+
+        assertFalse(rule.matches(overlapping, context))
+        assertTrue(rule.matches(disjoint, context))
+    }
+
+    /**
+     * The other side of the overlap. Every test above varies the event's
+     * groups against a schedule in one; a schedule can equally be in several,
+     * and `Current` has to consider all of them. Matching on only the first
+     * would leave an execution recorded under `promo` unsubtracted for a
+     * schedule pooling `[experiment, promo]` — an over-counted tally that
+     * suppresses a message still inside its budget.
+     */
+    @Test
+    public fun testCurrentConsidersEveryGroupTheScheduleIsIn() {
+        val multiGroup = LedgerLimitContext(
+            scheduleId = scheduleId,
+            currentSharedIds = setOf("experiment", "promo"),
+            currentVariantAudienceId = null
+        )
+        val rule = ExclusionRule(
+            source = LedgerSource.AnySchedule,
+            match = LedgerEventMatch.Execution(sharedGroup = SharedGroupMatch.Current)
+        )
+
+        // Matches on the schedule's second group, not just its first.
+        assertTrue(rule.matches(execution(sharedIds = listOf("promo")), multiGroup))
+        assertTrue(rule.matches(execution(sharedIds = listOf("experiment")), multiGroup))
+        assertFalse(rule.matches(execution(sharedIds = listOf("unrelated")), multiGroup))
+    }
+
+    @Test
+    public fun testNotCurrentConsidersEveryGroupTheScheduleIsIn() {
+        val multiGroup = LedgerLimitContext(
+            scheduleId = scheduleId,
+            currentSharedIds = setOf("experiment", "promo"),
+            currentVariantAudienceId = null
+        )
+        val rule = ExclusionRule(
+            source = LedgerSource.AnySchedule,
+            match = LedgerEventMatch.Execution(sharedGroup = SharedGroupMatch.NotCurrent)
+        )
+
+        // Overlapping either of the schedule's groups makes the event current.
+        assertFalse(rule.matches(execution(sharedIds = listOf("promo")), multiGroup))
+        assertFalse(rule.matches(execution(sharedIds = listOf("unrelated", "promo")), multiGroup))
+        assertTrue(rule.matches(execution(sharedIds = listOf("unrelated")), multiGroup))
+    }
+
+    /**
+     * End to end through the evaluator rather than the rule alone, so the
+     * context the evaluator builds is pinned too: it has to carry the
+     * schedule's whole group set, not the first of it.
+     */
+    @Test
+    public fun testMultiGroupScheduleExcludesEventsFromEitherGroup() {
+        val multiGroup = LedgerLimitContext(
+            scheduleId = scheduleId,
+            currentSharedIds = setOf("experiment", "promo"),
+            currentVariantAudienceId = null
+        )
+        val events = listOf(
+            execution(scheduleId = otherScheduleId, sharedIds = listOf("experiment")),
+            execution(scheduleId = otherScheduleId, sharedIds = listOf("promo"))
+        )
+        val exclude = ExclusionSet(
+            listOf(
+                ExclusionRule(
+                    source = LedgerSource.AnySchedule,
+                    match = LedgerEventMatch.Execution(sharedGroup = SharedGroupMatch.Current)
+                )
+            )
+        )
+
+        // Both events are in one of the schedule's groups, so both are
+        // subtracted and nothing is left to count against a limit of one.
+        assertFalse(
+            LedgerLimitEvaluator.isOverLimit(
+                limit = 1U,
+                events = events,
+                context = multiGroup,
+                exclude = exclude
+            )
+        )
+    }
+
+    /**
+     * A schedule with no groups at all. `Current` means "recorded under the
+     * groups this schedule is in now", and for such a schedule that is the
+     * events recorded under none — the documented rule, and the one case every
+     * other test here skips, since they all supply a non-empty group set.
+     */
+    @Test
+    public fun testCurrentForAnUnpooledScheduleMatchesGrouplessEvents() {
+        val unpooled = LedgerLimitContext(
+            scheduleId = scheduleId,
+            currentSharedIds = emptySet(),
+            currentVariantAudienceId = null
+        )
+        val rule = ExclusionRule(
+            source = LedgerSource.AnySchedule,
+            match = LedgerEventMatch.Execution(sharedGroup = SharedGroupMatch.Current)
+        )
+
+        assertTrue(rule.matches(execution(sharedIds = emptyList()), unpooled))
+        assertFalse(rule.matches(execution(sharedIds = listOf("group-1")), unpooled))
+    }
+
+    @Test
+    public fun testNotCurrentForAnUnpooledScheduleMatchesGroupedEvents() {
+        val unpooled = LedgerLimitContext(
+            scheduleId = scheduleId,
+            currentSharedIds = emptySet(),
+            currentVariantAudienceId = null
+        )
+        val rule = ExclusionRule(
+            source = LedgerSource.AnySchedule,
+            match = LedgerEventMatch.Execution(sharedGroup = SharedGroupMatch.NotCurrent)
+        )
+
+        // The exact complement of Current: a groupless event is this
+        // schedule's own history, anything grouped is somebody else's.
+        assertFalse(rule.matches(execution(sharedIds = emptyList()), unpooled))
+        assertTrue(rule.matches(execution(sharedIds = listOf("group-1")), unpooled))
+    }
+
+    @Test
+    public fun testAbsoluteIdMatchesOneOfSeveralGroups() {
+        val event = execution(sharedIds = listOf("group-a", "group-b"))
+
+        assertTrue(
+            ExclusionRule(
+                source = LedgerSource.AnySchedule,
+                match = LedgerEventMatch.Execution(sharedGroup = SharedGroupMatch.Id("group-b"))
+            ).matches(event, context)
+        )
+        assertFalse(
+            ExclusionRule(
+                source = LedgerSource.AnySchedule,
+                match = LedgerEventMatch.Execution(sharedGroup = SharedGroupMatch.Id("group-c"))
+            ).matches(event, context)
+        )
     }
 
     // endregion
@@ -408,7 +584,186 @@ public class LimitConfigTest {
     }
 
     // endregion
+    // region Variant-audience matching
+
+    private fun variantAudienceRule(match: VariantAudienceMatch) = ExclusionRule(
+        source = LedgerSource.AnySchedule,
+        match = LedgerEventMatch.Execution(variantAudience = match)
+    )
+
+    @Test
+    public fun testVariantAudienceCurrentMatchesOnlyTheCurrentId() {
+        val rule = variantAudienceRule(VariantAudienceMatch.Current)
+
+        assertTrue(rule.matches(execution(variantAudienceId = currentVariantAudienceId), context))
+        assertFalse(rule.matches(execution(variantAudienceId = pastVariantAudienceId), context))
+    }
+
+    @Test
+    public fun testVariantAudienceNotCurrentMatchesOnlyOtherIds() {
+        val rule = variantAudienceRule(VariantAudienceMatch.NotCurrent)
+
+        assertTrue(rule.matches(execution(variantAudienceId = pastVariantAudienceId), context))
+        assertFalse(rule.matches(execution(variantAudienceId = currentVariantAudienceId), context))
+    }
+
+    @Test
+    public fun testVariantAudienceIdMatchesOnlyThatId() {
+        val rule = variantAudienceRule(VariantAudienceMatch.Id(pastVariantAudienceId))
+
+        assertTrue(rule.matches(execution(variantAudienceId = pastVariantAudienceId), context))
+        assertFalse(rule.matches(execution(variantAudienceId = currentVariantAudienceId), context))
+    }
+
+    /**
+     * Unlike [SharedGroupMatch.NotCurrent], an event recorded with no variant
+     * audience is matched by no form, so a rule cannot reach history from
+     * before the schedule joined an experiment.
+     */
+    @Test
+    public fun testVariantAudienceNeverMatchesAnEventWithoutOne() {
+        val untagged = execution(variantAudienceId = null)
+
+        assertFalse(variantAudienceRule(VariantAudienceMatch.Current).matches(untagged, context))
+        assertFalse(variantAudienceRule(VariantAudienceMatch.NotCurrent).matches(untagged, context))
+        assertFalse(variantAudienceRule(VariantAudienceMatch.Id(currentVariantAudienceId)).matches(untagged, context))
+    }
+
+    @Test
+    public fun testVariantAudienceCurrentMatchesNothingWithoutACurrentId() {
+        val noVariantAudience = context.copy(currentVariantAudienceId = null)
+        val rule = variantAudienceRule(VariantAudienceMatch.Current)
+
+        assertFalse(rule.matches(execution(variantAudienceId = currentVariantAudienceId), noVariantAudience))
+        assertFalse(rule.matches(execution(variantAudienceId = null), noVariantAudience))
+    }
+
+    @Test
+    public fun testVariantAudienceNotCurrentWithoutACurrentIdMatchesTaggedEvents() {
+        val noVariantAudience = context.copy(currentVariantAudienceId = null)
+        val rule = variantAudienceRule(VariantAudienceMatch.NotCurrent)
+
+        assertTrue(rule.matches(execution(variantAudienceId = pastVariantAudienceId), noVariantAudience))
+        assertFalse(rule.matches(execution(variantAudienceId = null), noVariantAudience))
+    }
+
+    @Test
+    public fun testAbsentVariantAudienceMatchDoesNotFilter() {
+        val rule = ExclusionRule(
+            source = LedgerSource.AnySchedule,
+            match = LedgerEventMatch.Execution(variantAudience = null)
+        )
+
+        assertTrue(rule.matches(execution(variantAudienceId = null), context))
+        assertTrue(rule.matches(execution(variantAudienceId = pastVariantAudienceId), context))
+    }
+
+    @Test
+    public fun testVariantAudienceMatchAppliesToTriggeredEvents() {
+        val rule = ExclusionRule(
+            source = LedgerSource.AnySchedule,
+            match = LedgerEventMatch.Triggered(variantAudience = VariantAudienceMatch.NotCurrent)
+        )
+
+        val past = LedgerEvent.Triggered(
+            scheduleId = scheduleId,
+            variantAudienceId = pastVariantAudienceId,
+            timestamp = now
+        )
+        val untagged = LedgerEvent.Triggered(scheduleId = scheduleId, timestamp = now)
+
+        assertTrue(rule.matches(past, context))
+        assertFalse(rule.matches(untagged, context))
+    }
+
+    /** Excluding past iterations' control and miss events while keeping untagged history. */
+    @Test
+    public fun testExcludePastIterationControlsAndMisses() {
+        val events = listOf(
+            execution(variantAudienceId = pastVariantAudienceId, result = LedgerExecutionResult.VARIANT_CONTROL),
+            execution(variantAudienceId = pastVariantAudienceId, result = LedgerExecutionResult.VARIANT_MISS),
+            execution(variantAudienceId = pastVariantAudienceId, result = LedgerExecutionResult.SUCCEEDED),
+            execution(variantAudienceId = pastVariantAudienceId, result = LedgerExecutionResult.HOLDOUT),
+            execution(variantAudienceId = null, result = LedgerExecutionResult.VARIANT_CONTROL)
+        )
+        val exclude = parseExclude(
+            """
+            { "or": [ { "source": { "type": "any" },
+                        "match": { "type": "execution",
+                                   "results": ["variant_control", "variant_miss"],
+                                   "variant_audience": { "type": "not_current" } } } ] }
+            """
+        )
+
+        // Only past-iteration control/miss rows are subtracted; untagged, succeeded and global
+        // holdout rows still count.
+        assertTrue(isOverLimit(limit = 3U, events = events, exclude = exclude))
+        assertFalse(isOverLimit(limit = 4U, events = events, exclude = exclude))
+    }
+
+    @Test
+    public fun testUnknownVariantAudienceIsNoOp() {
+        val exclude = parseExclude(
+            """
+            { "or": [ { "source": { "type": "any" },
+                        "match": { "type": "execution",
+                                   "variant_audience": { "type": "future" } } } ] }
+            """
+        )
+        val events = listOf(
+            execution(variantAudienceId = pastVariantAudienceId),
+            execution(variantAudienceId = pastVariantAudienceId)
+        )
+        assertTrue(isOverLimit(limit = 2U, events = events, exclude = exclude))
+    }
+
+    // endregion
     // region Parsing
+
+    @Test
+    public fun testParseVariantAudienceMatchForms() {
+        fun parse(json: String): VariantAudienceMatch? =
+            (LedgerEventMatch.fromJson(JsonValue.parseString(json)) as LedgerEventMatch.Execution)
+                .variantAudience
+
+        assertEquals(
+            VariantAudienceMatch.Current,
+            parse("""{ "type": "execution", "variant_audience": { "type": "current" } }""")
+        )
+        assertEquals(
+            VariantAudienceMatch.NotCurrent,
+            parse("""{ "type": "execution", "variant_audience": { "type": "not_current" } }""")
+        )
+        assertEquals(
+            VariantAudienceMatch.Id("iteration-1"),
+            parse(
+                """{ "type": "execution",
+                    "variant_audience": { "type": "id", "variant_audience_id": "iteration-1" } }"""
+            )
+        )
+        assertNull(parse("""{ "type": "execution" }"""))
+    }
+
+    @Test(expected = JsonException::class)
+    public fun testParseVariantAudienceIdRequiresAnId() {
+        LedgerEventMatch.fromJson(
+            JsonValue.parseString("""{ "type": "execution", "variant_audience": { "type": "id" } }""")
+        )
+    }
+
+    @Test
+    public fun testVariantAudienceMatchJsonRoundTrip() {
+        val matches = listOf(
+            LedgerEventMatch.Execution(variantAudience = VariantAudienceMatch.Current),
+            LedgerEventMatch.Execution(variantAudience = VariantAudienceMatch.NotCurrent),
+            LedgerEventMatch.Triggered(variantAudience = VariantAudienceMatch.Id("iteration-1")),
+            LedgerEventMatch.Execution(variantAudience = VariantAudienceMatch.Unknown)
+        )
+
+        matches.forEach {
+            assertEquals(it, LedgerEventMatch.fromJson(it.toJsonValue()))
+        }
+    }
 
     @Test
     public fun testParseLimitConfig() {
@@ -563,10 +918,10 @@ public class LimitConfigTest {
      * group; the winner also has a holdout event.
      */
     private fun experimentEvents(): List<LedgerEvent> = listOf(
-        execution(scheduleId = scheduleId, sharedId = sharedId, result = LedgerExecutionResult.SUCCEEDED),
-        execution(scheduleId = scheduleId, sharedId = sharedId, result = LedgerExecutionResult.HOLDOUT),
-        execution(scheduleId = otherScheduleId, sharedId = sharedId, result = LedgerExecutionResult.SUCCEEDED),
-        execution(scheduleId = otherScheduleId, sharedId = sharedId, result = LedgerExecutionResult.SUCCEEDED)
+        execution(scheduleId = scheduleId, sharedIds = listOf(sharedId), result = LedgerExecutionResult.SUCCEEDED),
+        execution(scheduleId = scheduleId, sharedIds = listOf(sharedId), result = LedgerExecutionResult.HOLDOUT),
+        execution(scheduleId = otherScheduleId, sharedIds = listOf(sharedId), result = LedgerExecutionResult.SUCCEEDED),
+        execution(scheduleId = otherScheduleId, sharedIds = listOf(sharedId), result = LedgerExecutionResult.SUCCEEDED)
     )
 
     @Test

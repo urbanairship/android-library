@@ -14,6 +14,8 @@ import com.urbanairship.automation.deferred.DeferredAutomationData
 import com.urbanairship.automation.deferred.DeferredScheduleResult
 import com.urbanairship.automation.AutomationAiSuppression
 import com.urbanairship.automation.isInAppMessageType
+import com.urbanairship.automation.ledgerSharedIds
+import com.urbanairship.automation.ledgerVariantAudienceId
 import com.urbanairship.automation.limits.AutomationLedgerInterface
 import com.urbanairship.automation.limits.FrequencyChecker
 import com.urbanairship.automation.limits.FrequencyLimitManager
@@ -95,9 +97,10 @@ internal class AutomationPreparer internal constructor(
             val frequencyChecker = frequencyLimitManager.getFrequencyChecker(
                 schedule.frequencyConstraintIds
             ).getOrElse { ex ->
+                // Skip rather than invalidate: refreshing remote data can't restore a constraint
+                // that's missing or unreadable, so invalidating would refresh in a loop.
                 UALog.e(ex) { "Failed to fetch frequency checker for schedule ${schedule.identifier}" }
-                remoteDataAccess.notifyOutdated(schedule)
-                return@run RetryingQueue.Result.Success(SchedulePrepareResult.Invalidate)
+                return@run RetryingQueue.Result.Success(SchedulePrepareResult.Skip)
             }
 
             val audience = CompoundAudienceSelector.combine(
@@ -189,7 +192,8 @@ internal class AutomationPreparer internal constructor(
                 additionalAudienceCheckResult = additionalAudienceCheckResult,
                 priority = schedule.priority ?: 0,
                 sendMetadata = schedule.sendMetadata,
-                ledgerSharedId = schedule.ledgerConfig?.sharedId,
+                ledgerSharedIds = schedule.ledgerSharedIds,
+                variantAudienceId = schedule.ledgerVariantAudienceId,
                 triggerId = triggerId,
                 aiSuppression = aiSuppression
             )
@@ -356,8 +360,9 @@ internal class AutomationPreparer internal constructor(
     ) {
         ledger.recordExecution(
             scheduleId = schedule.identifier,
-            sharedId = schedule.ledgerConfig?.sharedId,
+            sharedIds = schedule.ledgerSharedIds,
             triggerId = triggerId,
+            variantAudienceId = schedule.ledgerVariantAudienceId,
             result = LedgerExecutionResult.AUDIENCE_MISS,
             cancel = cancel
         )

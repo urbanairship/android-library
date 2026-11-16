@@ -22,6 +22,8 @@ import com.urbanairship.iam.analytics.InAppMessageAnalyticsInterface
 import com.urbanairship.android.layout.analytics.events.LayoutEvent
 import com.urbanairship.android.layout.analytics.events.LayoutResolutionEvent
 import com.urbanairship.android.layout.assets.AssetCacheManager
+import com.urbanairship.automation.engine.InterruptedBehavior
+import com.urbanairship.iam.content.AirshipLayout
 import com.urbanairship.iam.content.Custom
 import com.urbanairship.iam.content.InAppMessageDisplayContent
 import com.urbanairship.iam.coordinator.DisplayCoordinator
@@ -163,6 +165,64 @@ public class InAppMessageAutomationExecutorTest {
     }
 
     @Test
+    public fun testInterruptedEmbedded(): TestResult = runTest {
+        val schedule = AutomationSchedule(
+            identifier = preparedInfo.scheduleId,
+            triggers = listOf(),
+            data = AutomationSchedule.ScheduleData.InAppMessageData(embeddedMessage(InAppMessage.Source.REMOTE_DATA)),
+            created = Instant.ofEpochMilli(0),
+        )
+
+        assertEquals(InterruptedBehavior.RETRY, executor.interrupted(schedule, preparedInfo))
+    }
+
+    @Test
+    public fun testInterruptedEmbeddedPushAction(): TestResult = runTest {
+        val schedule = AutomationSchedule(
+            identifier = preparedInfo.scheduleId,
+            triggers = listOf(),
+            data = AutomationSchedule.ScheduleData.InAppMessageData(embeddedMessage(InAppMessage.Source.PUSH_ACTION)),
+            created = Instant.ofEpochMilli(0),
+        )
+
+        every { analytics.recordEvent(any(), any()) } just runs
+        coEvery { assetManager.clearCache(any()) } just runs
+
+        assertEquals(InterruptedBehavior.FINISH, executor.interrupted(schedule, preparedInfo))
+        coVerify { assetManager.clearCache(preparedInfo.scheduleId) }
+    }
+
+    private fun embeddedMessage(source: InAppMessage.Source): InAppMessage {
+        val layout = """
+            {
+              "layout": {
+                "version": 1,
+                "presentation": {
+                  "type": "embedded",
+                  "embedded_id": "home_banner",
+                  "default_placement": {
+                    "size": {
+                      "width": "50%",
+                      "height": "50%"
+                    }
+                  }
+                },
+                "view": {
+                  "type": "container",
+                  "items": []
+                }
+              }
+            }
+        """.trimIndent()
+
+        return InAppMessage(
+            name = "embedded",
+            displayContent = InAppMessageDisplayContent.AirshipLayoutContent(AirshipLayout.fromJson(JsonValue.parseString(layout))),
+            source = source
+        )
+    }
+
+    @Test
     public fun testExecute(): TestResult = runTest {
 
         every { displayCoordinator.messageWillDisplay(any()) } answers {
@@ -194,7 +254,7 @@ public class InAppMessageAutomationExecutorTest {
             listOf(
                 TestAutomationLedger.Recorded.Execution(
                     scheduleId = preparedInfo.scheduleId,
-                    sharedId = null,
+                    sharedIds = emptyList(),
                     triggerId = null,
                     result = LedgerExecutionResult.SUCCEEDED,
                     cancel = false
@@ -241,7 +301,7 @@ public class InAppMessageAutomationExecutorTest {
             listOf(
                 TestAutomationLedger.Recorded.Execution(
                     scheduleId = info.scheduleId,
-                    sharedId = null,
+                    sharedIds = emptyList(),
                     triggerId = null,
                     result = LedgerExecutionResult.HOLDOUT,
                     cancel = false
@@ -289,7 +349,7 @@ public class InAppMessageAutomationExecutorTest {
             listOf(
                 TestAutomationLedger.Recorded.Execution(
                     scheduleId = info.scheduleId,
-                    sharedId = null,
+                    sharedIds = emptyList(),
                     triggerId = null,
                     result = LedgerExecutionResult.HOLDOUT,
                     cancel = false
@@ -300,9 +360,10 @@ public class InAppMessageAutomationExecutorTest {
     }
 
     @Test
-    public fun testExecuteVariantHoldout(): TestResult = runTest {
+    public fun testExecuteVariantControl(): TestResult = runTest {
         val info = preparedInfo.copy(
-            variantAudienceResult = VariantAudienceResult(outcome = VariantAudience.Outcome.HOLDOUT)
+            variantAudienceResult = VariantAudienceResult(outcome = VariantAudience.Outcome.HOLDOUT),
+            variantAudienceId = "iteration-1"
         )
 
         every { displayCoordinator.messageWillDisplay(any()) } just runs
@@ -322,15 +383,14 @@ public class InAppMessageAutomationExecutorTest {
             recordedEvents.map { it.data?.toJsonValue() }
         )
 
-        // A variant experiment's own holdout arm is indistinguishable from the global holdout
-        // mechanism in ledger terms, even though it reports its own resolution event.
         assertEquals(
             listOf(
                 TestAutomationLedger.Recorded.Execution(
                     scheduleId = info.scheduleId,
-                    sharedId = null,
+                    sharedIds = emptyList(),
                     triggerId = null,
-                    result = LedgerExecutionResult.HOLDOUT,
+                    variantAudienceId = "iteration-1",
+                    result = LedgerExecutionResult.VARIANT_CONTROL,
                     cancel = false
                 )
             ),
@@ -365,7 +425,7 @@ public class InAppMessageAutomationExecutorTest {
             listOf(
                 TestAutomationLedger.Recorded.Execution(
                     scheduleId = info.scheduleId,
-                    sharedId = null,
+                    sharedIds = emptyList(),
                     triggerId = null,
                     result = LedgerExecutionResult.VARIANT_MISS,
                     cancel = false
@@ -409,7 +469,7 @@ public class InAppMessageAutomationExecutorTest {
             listOf(
                 TestAutomationLedger.Recorded.Execution(
                     scheduleId = info.scheduleId,
-                    sharedId = null,
+                    sharedIds = emptyList(),
                     triggerId = null,
                     result = LedgerExecutionResult.VARIANT_MISS,
                     cancel = false
@@ -442,7 +502,7 @@ public class InAppMessageAutomationExecutorTest {
             listOf(
                 TestAutomationLedger.Recorded.Execution(
                     scheduleId = info.scheduleId,
-                    sharedId = null,
+                    sharedIds = emptyList(),
                     triggerId = null,
                     result = LedgerExecutionResult.SUCCEEDED,
                     cancel = false
@@ -521,7 +581,7 @@ public class InAppMessageAutomationExecutorTest {
             listOf(
                 TestAutomationLedger.Recorded.Execution(
                     scheduleId = preparedInfo.scheduleId,
-                    sharedId = preparedInfo.ledgerSharedId,
+                    sharedIds = preparedInfo.ledgerSharedIds,
                     triggerId = preparedInfo.triggerId,
                     result = LedgerExecutionResult.AUDIENCE_MISS,
                     cancel = false
@@ -577,7 +637,7 @@ public class InAppMessageAutomationExecutorTest {
             listOf(
                 TestAutomationLedger.Recorded.Execution(
                     scheduleId = preparedInfo.scheduleId,
-                    sharedId = null,
+                    sharedIds = emptyList(),
                     triggerId = null,
                     result = LedgerExecutionResult.SUCCEEDED,
                     cancel = false

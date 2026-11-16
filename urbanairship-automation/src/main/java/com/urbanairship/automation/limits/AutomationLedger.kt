@@ -24,15 +24,17 @@ internal interface AutomationLedgerInterface {
      */
     suspend fun recordTriggered(
         scheduleId: String,
-        sharedId: String?,
-        triggerId: String?
+        sharedIds: List<String>,
+        triggerId: String?,
+        variantAudienceId: String?
     )
 
     /** Records the single outcome `execution` event for an attempt. */
     suspend fun recordExecution(
         scheduleId: String,
-        sharedId: String?,
+        sharedIds: List<String>,
         triggerId: String?,
+        variantAudienceId: String?,
         result: LedgerExecutionResult,
         cancel: Boolean
     )
@@ -47,8 +49,9 @@ internal interface AutomationLedgerInterface {
      */
     suspend fun recordExecutionIfNoneSince(
         scheduleId: String,
-        sharedId: String?,
+        sharedIds: List<String>,
         triggerId: String?,
+        variantAudienceId: String?,
         result: LedgerExecutionResult,
         cancel: Boolean,
         since: Instant
@@ -59,7 +62,9 @@ internal interface AutomationLedgerInterface {
      * live schedule references any more, then compacts what remains.
      *
      * An event survives while any of the IDs it was recorded under is still
-     * live, so a group's pooled history outlives individual variants.
+     * live, so a group's pooled history outlives individual variants. A live
+     * shared ID also keeps the events of the schedule it names, since that is
+     * how a schedule inherits history from the one it replaces.
      *
      * Unlike the record calls, failures are not swallowed here: reconciling is
      * maintenance that nothing in execution depends on, so the caller decides
@@ -79,14 +84,16 @@ internal class AutomationLedger(
 
     override suspend fun recordTriggered(
         scheduleId: String,
-        sharedId: String?,
-        triggerId: String?
+        sharedIds: List<String>,
+        triggerId: String?,
+        variantAudienceId: String?
     ) {
         record(
             LedgerEvent.Triggered(
                 scheduleId = scheduleId,
-                sharedId = sharedId,
+                sharedIds = LedgerSharedIds.canonicalOrNull(sharedIds),
                 triggerId = triggerId,
+                variantAudienceId = variantAudienceId,
                 timestamp = clock.now()
             )
         )
@@ -94,16 +101,18 @@ internal class AutomationLedger(
 
     override suspend fun recordExecution(
         scheduleId: String,
-        sharedId: String?,
+        sharedIds: List<String>,
         triggerId: String?,
+        variantAudienceId: String?,
         result: LedgerExecutionResult,
         cancel: Boolean
     ) {
         record(
             LedgerEvent.Execution(
                 scheduleId = scheduleId,
-                sharedId = sharedId,
+                sharedIds = LedgerSharedIds.canonicalOrNull(sharedIds),
                 triggerId = triggerId,
+                variantAudienceId = variantAudienceId,
                 timestamp = clock.now(),
                 result = result,
                 cancel = cancel
@@ -113,16 +122,18 @@ internal class AutomationLedger(
 
     override suspend fun recordExecutionIfNoneSince(
         scheduleId: String,
-        sharedId: String?,
+        sharedIds: List<String>,
         triggerId: String?,
+        variantAudienceId: String?,
         result: LedgerExecutionResult,
         cancel: Boolean,
         since: Instant
     ) {
         val event = LedgerEvent.Execution(
             scheduleId = scheduleId,
-            sharedId = sharedId,
+            sharedIds = LedgerSharedIds.canonicalOrNull(sharedIds),
             triggerId = triggerId,
+            variantAudienceId = variantAudienceId,
             timestamp = clock.now(),
             result = result,
             cancel = cancel
@@ -131,7 +142,7 @@ internal class AutomationLedger(
         try {
             // Checked and appended in one critical section, so a concurrent
             // recorder cannot slip between the two and let both write.
-            val recorded = store.recordEventsUnless(scheduleId, sharedId, listOf(event)) {
+            val recorded = store.recordEventsUnless(scheduleId, listOf(event)) {
                 it.isRealExecutionBy(scheduleId, since)
             }
 

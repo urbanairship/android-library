@@ -2,6 +2,7 @@ package com.urbanairship.android.layout.model
 
 import android.content.Context
 import android.view.View
+import android.view.ViewGroup
 import android.widget.RadioGroup
 import androidx.core.view.AccessibilityDelegateCompat
 import androidx.core.view.ViewCompat
@@ -17,6 +18,8 @@ import com.urbanairship.android.layout.property.Direction
 import com.urbanairship.android.layout.property.EventHandler
 import com.urbanairship.android.layout.property.hasFormInputHandler
 import com.urbanairship.android.layout.reporting.ThomasFormField
+import com.urbanairship.android.layout.util.findLabelFor
+import com.urbanairship.android.layout.view.ButtonDescriptionSource
 import com.urbanairship.json.JsonValue
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -101,8 +104,10 @@ internal class ScoreController(
     }
 
     private fun setupAccessibility(containerView: View) {
-        // Make the container focusable so TalkBack can select it
+        // Make the container focusable so TalkBack can select it, without it taking D-pad or
+        // keyboard focus ahead of its options.
         containerView.isFocusable = true
+        (containerView as? ViewGroup)?.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
         // Ensure the container is important for accessibility
         containerView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         // Set up accessibility for the radio button group
@@ -113,10 +118,11 @@ internal class ScoreController(
             ) {
                 super.onInitializeAccessibilityNodeInfo(host, info)
                 info.className = RadioGroup::class.java.name
-                info.contentDescription =
-                    contentDescription(host.context) ?: host.context.getString(
-                        com.urbanairship.R.string.ua_accessibility_radio_group
-                    )
+                // A label pointed at this controller names it, the way a button takes its name
+                // from a label inside it. The fallback is only for neither.
+                info.contentDescription = contentDescription(host.context)
+                    ?: (host.findLabelFor(viewId) as? ButtonDescriptionSource)?.buttonDescription()
+                    ?: host.context.getString(com.urbanairship.R.string.ua_accessibility_radio_group)
             }
         })
     }

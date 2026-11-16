@@ -14,14 +14,16 @@ internal class TestAutomationLedger : AutomationLedgerInterface {
     sealed class Recorded {
         data class Triggered(
             val scheduleId: String,
-            val sharedId: String?,
-            val triggerId: String?
+            val sharedIds: List<String>,
+            val triggerId: String?,
+            val variantAudienceId: String? = null
         ) : Recorded()
 
         data class Execution(
             val scheduleId: String,
-            val sharedId: String?,
+            val sharedIds: List<String>,
             val triggerId: String?,
+            val variantAudienceId: String? = null,
             val result: LedgerExecutionResult,
             val cancel: Boolean
         ) : Recorded()
@@ -33,8 +35,9 @@ internal class TestAutomationLedger : AutomationLedgerInterface {
          */
         data class ExecutionIfNoneSince(
             val scheduleId: String,
-            val sharedId: String?,
+            val sharedIds: List<String>,
             val triggerId: String?,
+            val variantAudienceId: String? = null,
             val result: LedgerExecutionResult,
             val cancel: Boolean,
             val since: Instant
@@ -55,20 +58,22 @@ internal class TestAutomationLedger : AutomationLedgerInterface {
 
     override suspend fun recordTriggered(
         scheduleId: String,
-        sharedId: String?,
-        triggerId: String?
+        sharedIds: List<String>,
+        triggerId: String?,
+        variantAudienceId: String?
     ) {
-        recorded.add(Recorded.Triggered(scheduleId, sharedId, triggerId))
+        recorded.add(Recorded.Triggered(scheduleId, sharedIds, triggerId, variantAudienceId))
     }
 
     override suspend fun recordExecution(
         scheduleId: String,
-        sharedId: String?,
+        sharedIds: List<String>,
         triggerId: String?,
+        variantAudienceId: String?,
         result: LedgerExecutionResult,
         cancel: Boolean
     ) {
-        recorded.add(Recorded.Execution(scheduleId, sharedId, triggerId, result, cancel))
+        recorded.add(Recorded.Execution(scheduleId, sharedIds, triggerId, variantAudienceId, result, cancel))
     }
 
     override suspend fun reconcile(liveScheduleIds: Set<String>, liveSharedIds: Set<String>) {
@@ -77,15 +82,16 @@ internal class TestAutomationLedger : AutomationLedgerInterface {
 
     override suspend fun recordExecutionIfNoneSince(
         scheduleId: String,
-        sharedId: String?,
+        sharedIds: List<String>,
         triggerId: String?,
+        variantAudienceId: String?,
         result: LedgerExecutionResult,
         cancel: Boolean,
         since: Instant
     ) {
         recorded.add(
             Recorded.ExecutionIfNoneSince(
-                scheduleId, sharedId, triggerId, result, cancel, since
+                scheduleId, sharedIds, triggerId, variantAudienceId, result, cancel, since
             )
         )
     }
