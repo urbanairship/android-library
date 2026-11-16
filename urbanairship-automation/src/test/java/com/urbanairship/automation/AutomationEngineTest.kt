@@ -962,6 +962,47 @@ public class AutomationEngineTest {
     }
 
     @Test
+    public fun testRetriedTriggerResultPreparesWhenTheFailedWriteLanded(): TestResult = runTest {
+        val stored = ledgerScheduleData(ledgerSchedule(), AutomationScheduleState.IDLE, triggerInfo = null)
+        storeHolding(listOf(stored))
+        var failedOnce = false
+        coEvery { store.updateSchedule("test", any()) } answers {
+            val updated = secondArg<(AutomationScheduleData) -> AutomationScheduleData>()(stored)
+            if (!failedOnce) {
+                failedOnce = true
+                throw SQLiteDiskIOException("disk I/O error")
+            }
+            updated
+        }
+        coEvery { preparer.prepare(any(), any(), any(), any()) } returns SchedulePrepareResult.Skip
+        every { triggerProcessor.getTriggerResults() } answers {
+            flowOf(
+                TriggerResult(
+                    scheduleId = "test",
+                    triggerExecutionType = TriggerExecutionType.EXECUTION,
+                    triggerInfo = TriggeringInfo(null, clock.currentTime, triggerId = "trigger-1")
+                )
+            )
+        }
+
+        engine.start()
+        advanceUntilIdle()
+
+        assertTrue(failedOnce)
+        coVerify(exactly = 1) { preparer.prepare(any(), any(), any(), any()) }
+        assertEquals(
+            listOf(
+                TestAutomationLedger.Recorded.Triggered(
+                    scheduleId = "test",
+                    sharedIds = emptyList(),
+                    triggerId = "trigger-1"
+                )
+            ),
+            ledger.recorded
+        )
+    }
+
+    @Test
     public fun testRetriedTriggerResultsPrepareTheScheduleOnce(): TestResult = runTest {
         val stored = ledgerScheduleData(ledgerSchedule(), AutomationScheduleState.IDLE, triggerInfo = null)
         storeHolding(listOf(stored))

@@ -451,14 +451,16 @@ internal class AutomationEngine(
      * A storage failure is retried in the background, since dropping it would lose a one-time
      * trigger such as app init. Only the limit read and the state write can fail, and both are safe
      * to repeat. A retry keeps the result's original date, is dropped while the engine is paused,
-     * and starts a task only if it moved the schedule to TRIGGERED: retries for several firings
-     * wake together and would otherwise prepare the schedule concurrently.
+     * and starts a task only if this result moved the schedule to TRIGGERED, in this attempt or in
+     * an earlier one whose write landed although it threw: retries for several firings wake
+     * together and would otherwise prepare the schedule concurrently.
      *
      * @param result The trigger result to apply.
      */
     private suspend fun processTriggerResult(result: TriggerResult) {
         val date = clock.now()
         var attempts = 0
+        var writtenSessionId: String? = null
 
         try {
             runOrRetryInBackground("process trigger result for ${result.scheduleId}") {
@@ -483,8 +485,10 @@ internal class AutomationEngine(
                         val updated = updateState(result.scheduleId) { data ->
                             val wasIdle = data.scheduleState == AutomationScheduleState.IDLE
                             data.triggered(result.triggerInfo, date, isOverLimit).also {
-                                didTrigger = wasIdle &&
-                                        it.scheduleState == AutomationScheduleState.TRIGGERED
+                                // A write can land even though it throws, so a retry also owns the session an earlier attempt wrote.
+                                didTrigger = it.scheduleState == AutomationScheduleState.TRIGGERED &&
+                                        (wasIdle || it.triggerSessionId == writtenSessionId)
+                                if (didTrigger) writtenSessionId = it.triggerSessionId
                             }
                         }
 
