@@ -39,12 +39,14 @@ internal fun FocusFollowingFrame(
     val scope = rememberCoroutineScope()
 
     AndroidView(
-        factory = { context ->
-            FocusReportingFrameLayout(context) { bounds ->
+        factory = { context -> FocusReportingFrameLayout(context).also(onCreate) },
+        update = { frame ->
+            // Not set in `factory`: a reused frame outlives the scope and requester remembered here.
+            frame.onDescendantFocused = { bounds ->
                 scope.launch { bringIntoViewRequester.bringIntoView(bounds.toComposeRect()) }
-            }.also(onCreate)
+            }
+            onUpdate(frame)
         },
-        update = onUpdate,
         onReset = onReset,
         modifier = modifier.bringIntoViewRequester(bringIntoViewRequester)
     )
@@ -54,12 +56,11 @@ internal fun FocusFollowingFrame(
  * A [FrameLayout] that reports the bounds of each descendant that takes focus.
  *
  * @param context The view context.
- * @param onDescendantFocused Called with the focused descendant's bounds, in this layout's pixels.
  */
-internal class FocusReportingFrameLayout(
-    context: Context,
-    private val onDescendantFocused: (Rect) -> Unit
-) : FrameLayout(context) {
+internal class FocusReportingFrameLayout(context: Context) : FrameLayout(context) {
+
+    /** Called with the focused descendant's bounds, in this layout's pixels. */
+    var onDescendantFocused: ((Rect) -> Unit)? = null
 
     override fun requestChildFocus(child: View?, focused: View?) {
         super.requestChildFocus(child, focused)
@@ -67,6 +68,6 @@ internal class FocusReportingFrameLayout(
         val bounds = Rect()
         target.getDrawingRect(bounds)
         offsetDescendantRectToMyCoords(target, bounds)
-        onDescendantFocused(bounds)
+        onDescendantFocused?.invoke(bounds)
     }
 }
