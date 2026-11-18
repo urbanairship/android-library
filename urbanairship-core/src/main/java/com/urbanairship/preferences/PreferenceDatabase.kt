@@ -13,6 +13,8 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.urbanairship.AirshipConfigOptions
 import java.io.File
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.asExecutor
 
 /**
  * Preferences database.
@@ -123,11 +125,27 @@ public abstract class PreferenceDatabase public constructor() : RoomDatabase() {
                 .build()
         }
 
+        /**
+         * Builds an in-memory database for tests.
+         *
+         * Without a [dispatcher], Room runs suspend queries on its own background executor, so
+         * `advanceUntilIdle()` can return before an async preference write lands.
+         *
+         * @param context the context.
+         * @param dispatcher the dispatcher to run queries and transactions on, or null for Room's.
+         * @return the database.
+         */
         @VisibleForTesting
-        public fun createInMemoryDatabase(context: Context): PreferenceDatabase {
-            return inMemoryDatabaseBuilder(context, PreferenceDatabase::class.java)
+        public fun createInMemoryDatabase(
+            context: Context,
+            dispatcher: CoroutineDispatcher? = null
+        ): PreferenceDatabase {
+            val builder = inMemoryDatabaseBuilder(context, PreferenceDatabase::class.java)
                 .allowMainThreadQueries()
-                .build()
+            dispatcher?.let {
+                builder.setTransactionExecutor(it.asExecutor()).setQueryExecutor(it.asExecutor())
+            }
+            return builder.build()
         }
     }
 }
