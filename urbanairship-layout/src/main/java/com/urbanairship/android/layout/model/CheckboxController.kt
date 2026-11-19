@@ -3,6 +3,9 @@ package com.urbanairship.android.layout.model
 
 import android.content.Context
 import android.view.View
+import androidx.core.view.AccessibilityDelegateCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import com.urbanairship.android.layout.environment.ModelEnvironment
 import com.urbanairship.android.layout.environment.SharedState
 import com.urbanairship.android.layout.environment.State
@@ -14,6 +17,7 @@ import com.urbanairship.android.layout.property.Direction
 import com.urbanairship.android.layout.property.EventHandler
 import com.urbanairship.android.layout.property.hasFormInputHandler
 import com.urbanairship.android.layout.reporting.ThomasFormField
+import com.urbanairship.android.layout.util.nameFormController
 import com.urbanairship.json.JsonValue
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -72,6 +76,37 @@ internal class CheckboxController(
         val isFilled = count in viewInfo.minSelection..viewInfo.maxSelection
         val isOptional = count == 0 && !viewInfo.isRequired
         return isFilled || isOptional
+    }
+
+    private fun setupAccessibility(containerView: View) {
+        containerView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        // The container is the wrapped layout's own view, so that layout's delegate (list role, toggle state) is already on it.
+        val layoutDelegate = ViewCompat.getAccessibilityDelegate(containerView)
+        ViewCompat.setAccessibilityDelegate(containerView, object : AccessibilityDelegateCompat() {
+            override fun onInitializeAccessibilityNodeInfo(
+                host: View,
+                info: AccessibilityNodeInfoCompat
+            ) {
+                if (layoutDelegate != null) {
+                    layoutDelegate.onInitializeAccessibilityNodeInfo(host, info)
+                } else {
+                    super.onInitializeAccessibilityNodeInfo(host, info)
+                }
+                info.nameFormController(
+                    host = host,
+                    id = viewId,
+                    description = contentDescription(host.context),
+                    fallback = null
+                )
+                // Unnamed, the group would only read out its rows, so TalkBack goes straight to them.
+                if (info.contentDescription != null) info.isScreenReaderFocusable = true
+            }
+        })
+    }
+
+    override fun onViewCreated(view: View) {
+        super.onViewCreated(view)
+        setupAccessibility(view)
     }
 
     override fun onViewAttached(view: View) {

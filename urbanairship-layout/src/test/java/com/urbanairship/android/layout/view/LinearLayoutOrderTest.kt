@@ -191,6 +191,22 @@ public class LinearLayoutOrderTest {
     }
 
     @Test
+    public fun testAButtonReadsTheTextOfALabelWithAnEmptyDescription() {
+        val emptyDescription = """
+            {"size": {"width": "100%", "height": "auto"},
+             "view": {"type": "label", "text": "b", "content_description": "",
+                      "text_appearance": {"font_size": 14, "color": {"default": {"type": "hex", "hex": "#000000", "alpha": 1}}}}}
+        """.trimIndent()
+        val root = host(
+            """
+            {"type": "button_layout", "identifier": "button",
+             "view": {"type": "linear_layout", "direction": "vertical", "items": [${item("a")}, $emptyDescription]}}
+            """.trimIndent()
+        )
+        assertEquals("a, b", root.contentDescription)
+    }
+
+    @Test
     public fun testAButtonsDescriptionFollowsItsItemsAsStateReordersAndHidesThem() {
         val flip = """
             "overrides": {"config": [{

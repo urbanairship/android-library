@@ -115,6 +115,7 @@
     
     <!-- Accessibility -->
     <string name="ua_accessibility_radio_group">Radio grupa</string>
+    <string name="ua_rating">Vērtējums</string>
 
     <string name="ua_score_selected_state_description">%1$d no %2$d</string>
     <string name="ua_selected">Atlasīts</string>
