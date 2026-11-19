@@ -483,10 +483,11 @@ internal class PagerModel(
 
         viewScope.launch {
             pagerState.changes
-                .map { state ->  state to _allPages.firstOrNull { it.identifier == state.currentPageId } }
+                .map { it.pageIds }
                 .distinctUntilChanged()
-                .collect { (_, currentItem) ->
-                    view.setAccessibilityActions(currentItem?.accessibilityActions) { action ->
+                .collect {
+                    val actionsByPage = _allPages.associate { it.view to it.accessibilityActions.orEmpty() }
+                    view.setPageAccessibilityActions(actionsByPage) { action ->
                         handleAccessibilityAction(action)
                     }
                 }
@@ -567,6 +568,11 @@ internal class PagerModel(
     }
 
     private fun handleAccessibilityAction(action: AccessibilityAction) {
+        // Pages keep their actions while off screen, where one can still be run from a stale focus.
+        val currentPageId = pagerState.changes.value.currentPageId
+        val currentPage = _allPages.firstOrNull { it.identifier == currentPageId }
+        if (currentPage?.accessibilityActions?.any { it === action } != true) return
+
         modelScope.launch {
             pagerOutcomeProcessor.process(action.outcomes, handlerOutcome = pagerOutcomeHandler)
         }

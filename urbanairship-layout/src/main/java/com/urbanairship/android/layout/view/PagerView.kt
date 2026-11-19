@@ -12,9 +12,7 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.FrameLayout
-import androidx.core.view.AccessibilityDelegateCompat
 import androidx.core.view.ViewCompat
-import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.core.view.descendants
 import androidx.core.view.isVisible
 import androidx.recyclerview.widget.RecyclerView.NO_POSITION
@@ -23,6 +21,7 @@ import com.urbanairship.android.layout.environment.ViewEnvironment
 import com.urbanairship.android.layout.gestures.PagerGestureDetector
 import com.urbanairship.android.layout.gestures.PagerGestureEvent
 import com.urbanairship.android.layout.info.AccessibilityAction
+import com.urbanairship.android.layout.model.AnyModel
 import com.urbanairship.android.layout.model.Background
 import com.urbanairship.android.layout.model.PagerModel
 import com.urbanairship.android.layout.property.Direction
@@ -37,7 +36,6 @@ import com.urbanairship.android.layout.widget.ClippableViewDelegate
 import com.urbanairship.android.layout.widget.PagerRecyclerView
 import com.urbanairship.android.layout.widget.VideoBackgroundChildren
 import com.urbanairship.android.layout.widget.TouchAwareWebView
-import com.urbanairship.util.stringResource
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -62,35 +60,17 @@ internal class PagerView(
         fun onGesture(event: PagerGestureEvent)
     }
 
-    fun setAccessibilityActions(
-        actions: List<AccessibilityAction>?,
+    /**
+     * Adds each page's actions to the views in that page that a screen reader stops on.
+     *
+     * @param actionsByPage each page's model mapped to its actions.
+     * @param onActionPerformed called with the action a screen reader runs.
+     */
+    fun setPageAccessibilityActions(
+        actionsByPage: Map<AnyModel, List<AccessibilityAction>>,
         onActionPerformed: (AccessibilityAction) -> Unit
     ) {
-        ViewCompat.setAccessibilityDelegate(this, object : AccessibilityDelegateCompat() {
-            override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfoCompat) {
-                super.onInitializeAccessibilityNodeInfo(host, info)
-
-                // Iterate through each action provided
-                actions?.forEach { action ->
-                    // Get the localized description
-                    val localizedDescription = action.localizedContentDescription?.ref
-                        ?.stringResource(context)
-                        ?: action.localizedContentDescription?.fallback
-                        ?: "Unknown" // Should never be hit, should fail gracefully in parsing
-
-                    ViewCompat.addAccessibilityAction(
-                        // View to add accessibility action
-                        host,
-                        // Label surfaced to user by an accessibility service
-                        localizedDescription
-                    ) { _, _ ->
-                        // Pass the current action to the onActionPerformed callback
-                        onActionPerformed(action)
-                        true // Return true to indicate the action was handled
-                    }
-                }
-            }
-        })
+        view.setPageAccessibilityActions(actionsByPage, onActionPerformed)
     }
 
     private val _isScrolling = MutableStateFlow(false)
