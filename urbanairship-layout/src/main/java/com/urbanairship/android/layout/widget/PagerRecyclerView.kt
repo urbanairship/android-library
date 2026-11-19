@@ -232,9 +232,11 @@ internal class PagerRecyclerView(
      * it still fits the spec, and a page laid out in a shorter row would never grow past it.
      */
     private fun measurePages(heightSpec: Int) {
-        val pageHeightSpec = when (MeasureSpec.getMode(heightSpec)) {
-            MeasureSpec.UNSPECIFIED -> MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
-            else -> MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(heightSpec), MeasureSpec.AT_MOST)
+        val limit = MeasureSpec.getSize(heightSpec)
+        val isLimited = MeasureSpec.getMode(heightSpec) != MeasureSpec.UNSPECIFIED
+        val pageHeightSpec = when {
+            isLimited -> MeasureSpec.makeMeasureSpec(limit, MeasureSpec.AT_MOST)
+            else -> MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
         }
         for (index in 0 until childCount) {
             val holder = getChildAt(index) as? ViewGroup ?: continue
@@ -242,7 +244,14 @@ internal class PagerRecyclerView(
             val page = holder.getChildAt(0) ?: continue
             if (position == NO_POSITION) continue
             page.measure(MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.EXACTLY), pageHeightSpec)
-            pageHeights[position] = page.measuredHeight
+            val measured = page.measuredHeight
+            // A parent's second pass can offer less room than its first; a page cut to that room
+            // keeps the taller height it measured before.
+            pageHeights[position] = if (isLimited && measured >= limit) {
+                maxOf(measured, pageHeights[position] ?: 0)
+            } else {
+                measured
+            }
         }
     }
 
@@ -307,10 +316,11 @@ internal class PagerRecyclerView(
             if (state == SCROLL_STATE_IDLE) {
                 val position: Int = getDisplayedItemPosition()
                 UALog.v { "ThomasPager RecyclerView IDLE position=$position previousPosition=$previousPosition isInternalScroll=$isInternalScroll" }
+                // Also when a page change snapped back short of the page it was sized for.
+                sizeFor(position)
                 if (position != NO_POSITION && position != previousPosition) {
                     listener?.onScrollTo(position, isInternalScroll)
                     previousPosition = position
-                    sizeFor(position)
                     // Settled: whatever the slide measured, measure the resting page once more.
                     if (adapter.hugsPages) requestLayout()
                 } else if (position != NO_POSITION && isInternalScroll) {
@@ -561,8 +571,13 @@ internal class PagerRecyclerView(
             return MILLISECONDS_PER_INCH / displayMetrics.densityDpi
         }
 
+        // At a fixed speed a page change grows with the page's width, to well over a second on a tablet.
+        override fun calculateTimeForDeceleration(dx: Int): Int =
+            minOf(super.calculateTimeForDeceleration(dx), MAX_PAGE_CHANGE_MS)
+
         companion object {
             const val MILLISECONDS_PER_INCH = 65f
+            const val MAX_PAGE_CHANGE_MS = 500
         }
     }
 
