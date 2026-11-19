@@ -22,19 +22,13 @@ public class ConstraintSetBuilder private constructor(
 ) {
 
     public fun constrainWithinParent(viewId: Int, margin: Margin? = null): ConstraintSetBuilder {
-        if (margin == null) {
-            constraints.addToHorizontalChain(
-                viewId, ConstraintSet.PARENT_ID, ConstraintSet.PARENT_ID
-            )
-            constraints.addToVerticalChain(viewId, ConstraintSet.PARENT_ID, ConstraintSet.PARENT_ID)
-        } else {
-            addToHorizontalChain(
-                viewId, ConstraintSet.PARENT_ID, ConstraintSet.PARENT_ID, margin.start, margin.end
-            )
-            addToVerticalChain(
-                viewId, ConstraintSet.PARENT_ID, ConstraintSet.PARENT_ID, margin.top, margin.bottom
-            )
-        }
+        val margin = margin ?: Margin.NONE
+        addToHorizontalChain(
+            viewId, ConstraintSet.PARENT_ID, ConstraintSet.PARENT_ID, margin.start, margin.end
+        )
+        addToVerticalChain(
+            viewId, ConstraintSet.PARENT_ID, ConstraintSet.PARENT_ID, margin.top, margin.bottom
+        )
         return this
     }
 
@@ -73,34 +67,37 @@ public class ConstraintSetBuilder private constructor(
     }
 
     /**
-     * Adds a view to a horizontal chain.
+     * Adds a view to a horizontal chain by its start and end edges, so the chain mirrors in RTL.
      *
      * @param viewId view to add
-     * @param leftId view in chain to the left
-     * @param rightId view in chain to the right
+     * @param startId view before it in the chain, or [ConstraintSet.PARENT_ID]
+     * @param endId view after it in the chain, or [ConstraintSet.PARENT_ID]
+     * @param startMargin start margin in dp
+     * @param endMargin end margin in dp
+     * @return this builder.
      */
     public fun addToHorizontalChain(
-        viewId: Int, leftId: Int, rightId: Int, leftMargin: Int, rightMargin: Int
+        viewId: Int, startId: Int, endId: Int, startMargin: Int, endMargin: Int
     ): ConstraintSetBuilder {
         constraints.connect(
             viewId,
-            ConstraintSet.LEFT,
-            leftId,
-            if (leftId == ConstraintSet.PARENT_ID) ConstraintSet.LEFT else ConstraintSet.RIGHT,
-            ResourceUtils.dpToPx(context, leftMargin).toInt()
+            ConstraintSet.START,
+            startId,
+            if (startId == ConstraintSet.PARENT_ID) ConstraintSet.START else ConstraintSet.END,
+            ResourceUtils.dpToPx(context, startMargin).toInt()
         )
         constraints.connect(
             viewId,
-            ConstraintSet.RIGHT,
-            rightId,
-            if (rightId == ConstraintSet.PARENT_ID) ConstraintSet.RIGHT else ConstraintSet.LEFT,
-            ResourceUtils.dpToPx(context, rightMargin).toInt()
+            ConstraintSet.END,
+            endId,
+            if (endId == ConstraintSet.PARENT_ID) ConstraintSet.END else ConstraintSet.START,
+            ResourceUtils.dpToPx(context, endMargin).toInt()
         )
-        if (leftId != ConstraintSet.PARENT_ID) {
-            constraints.connect(leftId, ConstraintSet.RIGHT, viewId, ConstraintSet.LEFT, 0)
+        if (startId != ConstraintSet.PARENT_ID) {
+            constraints.connect(startId, ConstraintSet.END, viewId, ConstraintSet.START, 0)
         }
-        if (rightId != ConstraintSet.PARENT_ID) {
-            constraints.connect(rightId, ConstraintSet.LEFT, viewId, ConstraintSet.RIGHT, 0)
+        if (endId != ConstraintSet.PARENT_ID) {
+            constraints.connect(endId, ConstraintSet.START, viewId, ConstraintSet.END, 0)
         }
         return this
     }

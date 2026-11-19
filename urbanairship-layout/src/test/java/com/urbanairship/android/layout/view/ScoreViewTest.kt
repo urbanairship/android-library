@@ -2,6 +2,7 @@
 package com.urbanairship.android.layout.view
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.os.Looper
 import android.view.View
 import androidx.test.core.app.ApplicationProvider
@@ -52,6 +53,18 @@ public class ScoreViewTest {
         val items = scoreRow(start = 0, end = 4).children()
 
         assertEquals(rowWidth - items.last().right, items.first().left)
+    }
+
+    @Test
+    public fun testTheRowRunsRightToLeftInRtl() {
+        context.applicationInfo.flags =
+            context.applicationInfo.flags or ApplicationInfo.FLAG_SUPPORTS_RTL
+        val items = scoreRow(start = 0, end = 4, rtl = true).children()
+
+        assertEquals(rowWidth - items.first().right, items.last().left)
+        items.zipWithNext().forEach { (before, after) ->
+            assertEquals(spacing, before.left - after.right)
+        }
     }
 
     @Test
@@ -152,7 +165,8 @@ public class ScoreViewTest {
         start: Int,
         end: Int,
         rowHeight: Int? = this.rowHeight,
-        fontSize: Int = 14
+        fontSize: Int = 14,
+        rtl: Boolean = false
     ): ScoreView {
         val style = ScoreStyle.NumberRange.fromJson(
             jsonMapOf(
@@ -169,6 +183,7 @@ public class ScoreViewTest {
         every { model.viewInfo.style } returns style
 
         val view = ScoreView(context, model)
+        if (rtl) view.layoutDirection = View.LAYOUT_DIRECTION_RTL
         shadowOf(Looper.getMainLooper()).idle()
         view.measure(
             View.MeasureSpec.makeMeasureSpec(rowWidth, View.MeasureSpec.EXACTLY),
