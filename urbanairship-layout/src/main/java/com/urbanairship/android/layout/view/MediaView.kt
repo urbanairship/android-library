@@ -713,7 +713,7 @@ internal class MediaView(
 
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 val cached = cachedVideo
-                if (cached != null && request.url.toString() == cached.first) {
+                if (cached != null && CachedVideoResponse.matches(request.url, cached.first)) {
                     CachedVideoResponse.create(cached.second, cached.first, request.requestHeaders)?.let { return it }
                 }
                 return super.shouldInterceptRequest(view, request)

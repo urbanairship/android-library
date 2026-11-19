@@ -53,8 +53,9 @@ public class AssetCacheManager(
     public suspend fun cacheAsset(
         identifier: String, assets: List<String>
     ): Result<AirshipCachedAssets> {
-        // Await the running task, if it exists
-        lock.withLock { tasks[identifier] }?.await()
+        // Wait for the running task, if it exists. A failed one doesn't fail this call, so a
+        // retry downloads again.
+        lock.withLock { tasks[identifier] }?.join()
 
         val task = scope.async {
             val startTime = System.currentTimeMillis()

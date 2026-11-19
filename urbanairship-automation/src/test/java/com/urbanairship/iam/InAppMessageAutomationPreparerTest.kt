@@ -129,6 +129,31 @@ public class InAppMessageAutomationPreparerTest {
     }
 
     @Test
+    public fun testPrepareStreamsVideoWhenCachingItFails(): TestResult = runTest {
+        val layout = AirshipLayout.fromJson(JsonValue.parseString("""{ "layout": $SCENE_MEDIA_LAYOUT }"""))
+        val sceneMessage = InAppMessage(
+            name = "scene",
+            displayContent = InAppMessageDisplayContent.AirshipLayoutContent(layout)
+        )
+
+        val cachedAsset: AirshipCachedAssets = mockk()
+        val requests = mutableListOf<List<String>>()
+        coEvery { assetsManager.cacheAsset(any(), any()) } answers {
+            requests.add(secondArg())
+            if (requests.size == 1) throw IllegalStateException("Failed to download asset")
+            Result.success(cachedAsset)
+        }
+        every { coordinatorManager.displayCoordinator(any()) } returns mockk()
+        every { adapterFactory.makeAdapter(any(), any(), any(), any()) } returns Result.success(mockk())
+
+        preparer.prepare(sceneMessage, preparedScheduleInfo).getOrThrow()
+
+        // The message still prepares with its images, without the video that failed
+        assertEquals(2, requests.size)
+        assertEquals(listOf("https://example.com/image.png"), requests[1])
+    }
+
+    @Test
     public fun testPrepareFailedAdapter(): TestResult = runTest {
         val asset: AirshipCachedAssets = mockk()
         coEvery { assetsManager.cacheAsset(any(), any()) } returns Result.success(asset)
