@@ -445,6 +445,36 @@ public class AsyncLayoutModelTest {
         }
 
     @Test
+    public fun successfulLoad_withMediaImageNotPrefetched_doesNotCallTryAddChild(): TestResult =
+        runTest(testDispatcher) {
+            val info = parseAsyncInfo(asyncControllerJson())
+            session.addResponse(200, body = """
+                {
+                    "type": "media",
+                    "url": "https://cdn.example.com/banner.png",
+                    "media_type": "image",
+                    "media_fit": "center_inside",
+                    "prefetch": false
+                }
+            """.trimIndent())
+            val model = newModel(info)
+            val context = RuntimeEnvironment.getApplication()
+            val imageCache = mockk<ImageCache>(relaxed = true)
+            val env = mockk<ViewEnvironment>(relaxed = true) {
+                every { imageCache() } returns imageCache
+            }
+
+            model.state.test {
+                model.createView(context, env, null)
+                advanceUntilIdle()
+                skipItems(2)
+                ensureAllEventsConsumed()
+            }
+
+            verify(exactly = 0) { imageCache.tryAddChild(any()) }
+        }
+
+    @Test
     public fun successfulLoad_withMediaImage_callsImageCacheTryAddChildWithResolvingChild(): TestResult =
         runTest(testDispatcher) {
             mockkStatic(FileUtils::class)

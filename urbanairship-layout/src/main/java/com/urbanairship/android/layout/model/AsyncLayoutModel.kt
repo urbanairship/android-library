@@ -187,7 +187,7 @@ internal class AsyncLayoutModel(
     private suspend fun cacheAssets(layout: ViewInfo): ImageCache? {
         val assets = UrlInfo.from(layout).mapNotNull {
             when(it.type) {
-                UrlInfo.UrlType.IMAGE -> it.url
+                UrlInfo.UrlType.IMAGE -> if (it.prefetch) it.url else null
                 else -> null
             }
         }
