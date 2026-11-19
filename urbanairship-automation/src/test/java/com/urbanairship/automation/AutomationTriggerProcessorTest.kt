@@ -1,5 +1,6 @@
 package com.urbanairship.automation
 
+import android.database.sqlite.SQLiteDiskIOException
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.urbanairship.BaseTestCase
@@ -23,6 +24,7 @@ import app.cash.turbine.test
 import junit.framework.TestCase.assertEquals
 import junit.framework.TestCase.assertNotNull
 import junit.framework.TestCase.assertNull
+import junit.framework.TestCase.fail
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
@@ -327,6 +329,90 @@ public class AutomationTriggerProcessorTest: BaseTestCase() {
 
             expectNoEvents()
         }
+    }
+
+    @Test
+    public fun testUpdateRepeatedAfterAFailedReadReplaysHistoryForEverySchedule(): TestResult = runTest {
+        var failed = false
+        val failingOnce = object : TriggerStoreInterface by store {
+            override suspend fun getTrigger(scheduleID: String, triggerID: String): TriggerData? {
+                if (scheduleID == "b" && !failed) {
+                    failed = true
+                    throw SQLiteDiskIOException("disk I/O error")
+                }
+                return store.getTrigger(scheduleID, triggerID)
+            }
+        }
+        val processor = AutomationTriggerProcessor(failingOnce, eventsHistory, clock)
+        val trigger = AutomationTrigger.Event(
+            EventAutomationTrigger(
+                id = "trigger-id",
+                type = EventAutomationTriggerType.APP_INIT,
+                goal = 1.0,
+                predicate = null
+            )
+        )
+        eventsHistory.add(AutomationEvent.Event(EventAutomationTriggerType.APP_INIT))
+        val schedules = listOf(defaultSchedule("a", listOf(trigger)), defaultSchedule("b", listOf(trigger)))
+
+        processor.getTriggerResults().test {
+            try {
+                processor.updateSchedules(schedules)
+                fail("Expected the read to fail")
+            } catch (_: SQLiteDiskIOException) { }
+            processor.updateSchedules(schedules)
+
+            assertEquals(setOf("a", "b"), setOf(awaitItem().scheduleId, awaitItem().scheduleId))
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    public fun testForgottenSchedulesGetHistoryReplayedWhenAddedAgain(): TestResult = runTest {
+        val trigger = AutomationTrigger.Event(
+            EventAutomationTrigger(
+                id = "trigger-id",
+                type = EventAutomationTriggerType.APP_INIT,
+                goal = 1.0,
+                predicate = null
+            )
+        )
+        val schedule = defaultSchedule(trigger)
+        processor.updateSchedules(listOf(schedule))
+        eventsHistory.add(AutomationEvent.Event(EventAutomationTriggerType.APP_INIT))
+
+        processor.getTriggerResults().test {
+            processor.forgetSchedules()
+            processor.updateSchedules(listOf(schedule))
+
+            assertEquals("schedule-id", awaitItem().scheduleId)
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    public fun testFailedProgressSaveDoesNotFailTheStateChange(): TestResult = runTest {
+        var failUpserts = false
+        val failingUpserts = object : TriggerStoreInterface by store {
+            override suspend fun upsertTriggers(triggers: List<TriggerData>) {
+                if (failUpserts) throw SQLiteDiskIOException("disk I/O error")
+                store.upsertTriggers(triggers)
+            }
+        }
+        val processor = AutomationTriggerProcessor(failingUpserts, eventsHistory, clock)
+        val trigger = AutomationTrigger.Event(
+            EventAutomationTrigger(
+                id = "trigger-id",
+                type = EventAutomationTriggerType.ACTIVE_SESSION,
+                goal = 1.0,
+                predicate = null
+            )
+        )
+        processor.updateSchedules(listOf(defaultSchedule(trigger)))
+        processor.processEvent(AutomationEvent.StateChanged(TriggerableState("foreground")))
+
+        failUpserts = true
+        processor.updateScheduleState("schedule-id", AutomationScheduleState.IDLE)
     }
 
     private suspend fun restoreSchedules(trigger: AutomationTrigger? = null) {

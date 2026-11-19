@@ -8,6 +8,7 @@ import androidx.annotation.RestrictTo
 import com.urbanairship.automation.engine.ApplicationMetrics
 import com.urbanairship.preferences.PreferenceStore
 import com.urbanairship.PrivacyManager
+import com.urbanairship.UALog
 import com.urbanairship.actions.ActionRegistry
 import com.urbanairship.actions.ActionsManifest
 import com.urbanairship.ai.InternalAirshipAi
@@ -26,6 +27,7 @@ import com.urbanairship.automation.engine.AutomationExecutor
 import com.urbanairship.automation.engine.AutomationPreparer
 import com.urbanairship.automation.engine.AutomationStore
 import com.urbanairship.automation.engine.EventsHistory
+import com.urbanairship.automation.engine.RecoveringAutomationStore
 import com.urbanairship.automation.engine.SerialAccessAutomationStore
 import com.urbanairship.automation.engine.triggerprocessor.AutomationTriggerProcessor
 import com.urbanairship.automation.limits.AutomationLedger
@@ -35,8 +37,8 @@ import com.urbanairship.automation.limits.LedgerStore
 import com.urbanairship.automation.remotedata.AutomationRemoteDataAccess
 import com.urbanairship.automation.remotedata.AutomationRemoteDataSubscriber
 import com.urbanairship.automation.remotedata.AutomationSourceInfoStore
-import com.urbanairship.automation.storage.AutomationDatabase
 import com.urbanairship.automation.storage.AutomationStoreMigrator
+import com.urbanairship.automation.storage.FileLegacyDatabaseSource
 import com.urbanairship.automation.utils.NetworkMonitor
 import com.urbanairship.automation.utils.ScheduleConditionsChangedNotifier
 import com.urbanairship.cache.AirshipCache
@@ -64,6 +66,7 @@ import com.urbanairship.modules.Module
 import com.urbanairship.modules.automation.AutomationModuleFactory
 import com.urbanairship.push.PushManager
 import com.urbanairship.remotedata.RemoteData
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * Automation module loader factory implementation. Also loads IAA.
@@ -112,18 +115,45 @@ public class AutomationModuleFactoryImpl : AutomationModuleFactory {
         val ledgerStore = LedgerStore(context, runtimeConfig)
         val ledger = AutomationLedger(ledgerStore)
         val limitEvaluator = LedgerLimitEvaluator(ledgerStore)
+        val sourceInfoStore = AutomationSourceInfoStore(dataStore)
+        // Built after the store it reads from, which needs it on data loss.
+        lateinit var triggerProcessor: AutomationTriggerProcessor
         val automationStore = SerialAccessAutomationStore(
-            AutomationStore.createDatabase(context, runtimeConfig)
+            RecoveringAutomationStore(
+                // Corruption handling deletes the store; resync so remote schedules come back.
+                onDataLost = {
+                    triggerProcessor.forgetSchedules()
+                    sourceInfoStore.invalidateCheckpoints()
+                }
+            ) { onCorruption ->
+                AutomationStore.createDatabase(context, runtimeConfig, onCorruption)
+            }
         )
         val analyticsFactory = InAppMessageAnalyticsFactory(
             eventRecorder = eventRecorder,
+            // Display history only dedupes impressions, so a store failure must not break a display.
             displayHistoryStore = DefaultMessageDisplayHistoryStore(
                 save = { itemId, history ->
-                    automationStore.updateSchedule(itemId) { data ->
-                        data.also { it.associatedData = history }
+                    try {
+                        automationStore.updateSchedule(itemId) { data ->
+                            data.also { it.associatedData = history }
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        UALog.e(e) { "Failed to save display history for $itemId" }
                     }
                 },
-                load = { automationStore.getSchedule(it)?.associatedData }
+                load = {
+                    try {
+                        automationStore.getSchedule(it)?.associatedData
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        UALog.e(e) { "Failed to load display history for $it" }
+                        null
+                    }
+                }
             ),
             displayImpressionRuleProvider = DefaultInAppDisplayImpressionRuleProvider()
         )
@@ -182,13 +212,15 @@ public class AutomationModuleFactoryImpl : AutomationModuleFactory {
                 activityMonitor = activityMonitor,
                 eventFeed = eventFeed
             ),
-            triggerProcessor = AutomationTriggerProcessor(automationStore, eventsHistory),
+            triggerProcessor = AutomationTriggerProcessor(automationStore, eventsHistory).also {
+                triggerProcessor = it
+            },
             delayProcessor = AutomationDelayProcessor(
                 analytics = analytics,
                 activityMonitor = activityMonitor,
                 executionWindowProcessor = ExecutionWindowProcessor(context)),
             automationStoreMigrator = AutomationStoreMigrator(
-                legacyDatabase = AutomationDatabase.createDatabase(context, runtimeConfig),
+                legacySource = FileLegacyDatabaseSource(context, runtimeConfig),
                 store = automationStore,
                 ledgerStore = ledgerStore,
                 dataStore = dataStore
@@ -209,7 +241,7 @@ public class AutomationModuleFactoryImpl : AutomationModuleFactory {
                 legacyAnalytics = LegacyAnalytics(eventRecorder)
             ),
             remoteDataSubscriber = AutomationRemoteDataSubscriber(
-                sourceInfoStore = AutomationSourceInfoStore(dataStore),
+                sourceInfoStore = sourceInfoStore,
                 remoteDataAccess = remoteDataAccess,
                 engine = engine,
                 frequencyLimitManager = frequencyLimits
