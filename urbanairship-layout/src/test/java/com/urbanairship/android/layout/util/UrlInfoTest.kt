@@ -5,6 +5,7 @@ package com.urbanairship.android.layout.util
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.urbanairship.android.layout.info.LayoutInfo
 import com.urbanairship.json.JsonValue
+import junit.framework.TestCase.assertEquals
 import junit.framework.TestCase.assertFalse
 import junit.framework.TestCase.assertTrue
 import org.junit.Test
@@ -58,6 +59,35 @@ public class UrlInfoTest {
             assertFalse(prefetch("video", null, background))
             assertTrue(prefetch("video", true, background))
         }
+    }
+
+    /** A view's `url_selectors` and `view_overrides` urls follow its flag. */
+    @Test
+    public fun testPrefetchFlagAppliesToSelectorsAndOverrides() {
+        fun prefetch(mediaType: String, flag: Boolean?): List<Boolean> {
+            val json = flag?.let { ", \"prefetch\": $it" } ?: ""
+            val media = """
+                {
+                  "type": "media",
+                  "media_type": "$mediaType",
+                  "media_fit": "center_inside",
+                  "url": "https://example.com/media",
+                  "url_selectors": [{ "url": "https://example.com/selector", "dark_mode": true }],
+                  "view_overrides": {
+                    "url": [{ "value": "https://example.com/override" }],
+                    "url_selectors": [{ "value": [{ "url": "https://example.com/override-selector", "dark_mode": true }] }]
+                  }$json
+                }
+            """
+            val infos = UrlInfo.from(LayoutInfo(JsonValue.parseString(layout(media)).optMap()).view)
+            assertEquals(4, infos.size)
+            return infos.map { it.prefetch }
+        }
+
+        assertTrue(prefetch("image", null).all { it })
+        assertTrue(prefetch("image", false).none { it })
+        assertTrue(prefetch("video", null).none { it })
+        assertTrue(prefetch("video", true).all { it })
     }
 
     private companion object {

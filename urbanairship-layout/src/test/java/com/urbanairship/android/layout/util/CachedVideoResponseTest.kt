@@ -2,10 +2,13 @@
 
 package com.urbanairship.android.layout.util
 
+import android.net.Uri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
 import junit.framework.TestCase.assertEquals
+import junit.framework.TestCase.assertFalse
 import junit.framework.TestCase.assertNull
+import junit.framework.TestCase.assertTrue
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -62,12 +65,27 @@ public class CachedVideoResponseTest {
 
         assertEquals(416, response.statusCode)
         assertEquals("bytes */100", response.responseHeaders["Content-Range"])
+        assertEquals(0, response.data.readBytes().size)
     }
 
     @Test
     public fun testMissingFileStreamsInstead() {
         file.delete()
         assertNull(CachedVideoResponse.create(file, URL, emptyMap()))
+    }
+
+    @Test
+    public fun testMatchesCanonicalRequestUrl() {
+        fun matches(request: String, cached: String) = CachedVideoResponse.matches(Uri.parse(request), cached)
+
+        assertTrue(matches(URL, URL))
+        assertTrue(matches("https://example.com/my%20video.mp4?a=1", "https://Example.COM/my video.mp4?a=1"))
+        assertTrue(matches("https://example.com/", "https://example.com"))
+
+        assertFalse(matches("https://example.com/other.mp4", URL))
+        assertFalse(matches("https://other.com/video.mp4", URL))
+        assertFalse(matches("http://example.com/video.mp4", URL))
+        assertFalse(matches("https://example.com/video.mp4?lang=fr", "https://example.com/video.mp4?lang=en"))
     }
 
     @Test

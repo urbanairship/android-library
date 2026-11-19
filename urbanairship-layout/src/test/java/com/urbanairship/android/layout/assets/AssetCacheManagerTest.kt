@@ -54,8 +54,8 @@ public class AssetCacheManagerTest {
         val assetRemoteURL1 = "http://airship.com/asset1"
         val assetRemoteURL2 = "http://airship.com/asset2"
 
-        val localAssetFile1 = File(scheduleCacheRoot.path, "3d3ee62a972ab30a4e238871429bb71cdc8268db7062ba382474e4ef2cde1a31").toUri()
-        val localAssetFile2 = File(scheduleCacheRoot.path, "86b453864690e2e7faeb987d7e87e90d7d08275eddc4bfe4cd78972ab4a8fec9").toUri()
+        val localAssetFile1 = File(scheduleCacheRoot.path, assetRemoteURL1.toSha256()).toUri()
+        val localAssetFile2 = File(scheduleCacheRoot.path, assetRemoteURL2.toSha256()).toUri()
 
         coEvery { downloader.downloadAsset(any<Uri>()) } answers {
             val lastSegment = firstArg<Uri>().lastPathSegment ?: ""
@@ -171,7 +171,7 @@ public class AssetCacheManagerTest {
 
         every { fileManager.moveAsset(any(), any()) } just runs
 
-        val hash = requireNotNull(url.toUri().path?.toSha256())
+        val hash = url.toSha256()
         val expectedLocal = File(scheduleCacheRoot.toFile(), hash).toUri()
 
         val flagsDup = mutableMapOf(expectedLocal to false)
@@ -225,6 +225,42 @@ public class AssetCacheManagerTest {
         } catch (e: IllegalStateException) {
             assertTrue(e.message!!.contains("Failed to download"))
         }
+    }
+
+    @Test
+    public fun testFailedDownload_downloadsAgainOnRetry(): TestResult = runTest {
+        every { fileManager.ensureCacheDirectory(any()) } returns File(root.path, "retry-schedule")
+        every { fileManager.assetItemExists(any<Uri>()) } returns false
+        every { fileManager.moveAsset(any(), any()) } just runs
+
+        var downloads = 0
+        coEvery { downloader.downloadAsset(any<Uri>()) } answers {
+            downloads++
+            if (downloads == 1) null else "file:///tmp/video".toUri()
+        }
+
+        val url = "http://airship.com/video.mp4"
+        try {
+            manager.cacheAsset("retry-schedule", listOf(url))
+            fail("expected IllegalStateException")
+        } catch (_: IllegalStateException) {}
+
+        assertTrue(manager.cacheAsset("retry-schedule", listOf(url)).isSuccess)
+        assertEquals(2, downloads)
+    }
+
+    @Test
+    public fun testCacheUri_differsByHostAndQuery() {
+        val cache = DefaultAirshipCachedAssets(File(root.path, "key-schedule"), fileManager)
+
+        val uris = listOf(
+            "https://airship.com/promo.mp4",
+            "https://airship.com/promo.mp4?lang=en",
+            "https://airship.com/promo.mp4?lang=fr",
+            "https://other.com/promo.mp4"
+        ).map { cache.cacheUri(it) }
+
+        assertEquals(4, uris.toSet().size)
     }
 
     @Test

@@ -2,9 +2,11 @@
 
 package com.urbanairship.android.layout.util
 
+import android.net.Uri
 import android.webkit.MimeTypeMap
 import android.webkit.WebResourceResponse
 import com.urbanairship.UALog
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FilterInputStream
@@ -44,7 +46,7 @@ internal object CachedVideoResponse {
             return WebResourceResponse(
                 mimeType, null, 416, "Range Not Satisfiable",
                 mapOf("Content-Range" to "bytes */$length"),
-                null
+                ByteArrayInputStream(ByteArray(0))
             )
         }
 
@@ -61,7 +63,12 @@ internal object CachedVideoResponse {
             } else {
                 val (start, end) = range
                 val stream = FileInputStream(file)
-                stream.skipFully(start)
+                try {
+                    stream.skipFully(start)
+                } catch (e: IOException) {
+                    stream.close()
+                    throw e
+                }
                 WebResourceResponse(
                     mimeType, null, 206, "Partial Content",
                     mapOf(
@@ -76,6 +83,20 @@ internal object CachedVideoResponse {
             UALog.w(e) { "Unable to serve cached video $url, streaming instead" }
             null
         }
+    }
+
+    /**
+     * Whether a WebView request is for the cached video's url. The WebView hands back a
+     * canonical form of the authored url (lowercased host, escaped path, `/` for an empty
+     * path), so the two are compared by their parts rather than as strings.
+     */
+    fun matches(request: Uri, cachedUrl: String): Boolean {
+        val cached = Uri.parse(cachedUrl)
+        return request.scheme.equals(cached.scheme, ignoreCase = true)
+                && request.host.equals(cached.host, ignoreCase = true)
+                && request.port == cached.port
+                && request.path.orEmpty().ifEmpty { "/" } == cached.path.orEmpty().ifEmpty { "/" }
+                && request.query == cached.query
     }
 
     /** Returns the inclusive byte range a `Range` header asks for, or null if it can't be served. */

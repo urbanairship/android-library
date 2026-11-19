@@ -22,6 +22,7 @@ import androidx.annotation.RestrictTo
 public object FileUtils {
 
     private const val NETWORK_TIMEOUT_MS = 2000
+    private const val READ_TIMEOUT_MS = 60000
     private const val BUFFER_SIZE = 1024
 
     /**
@@ -67,6 +68,7 @@ public object FileUtils {
         try {
             conn = openSecureConnection(Airship.application, url)
             conn.connectTimeout = NETWORK_TIMEOUT_MS
+            conn.readTimeout = READ_TIMEOUT_MS
             conn.useCaches = true
 
             var statusCode = 0
