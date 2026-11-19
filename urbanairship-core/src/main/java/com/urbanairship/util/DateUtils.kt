@@ -2,6 +2,8 @@
 package com.urbanairship.util
 
 import androidx.annotation.RestrictTo
+import androidx.annotation.VisibleForTesting
+import com.urbanairship.UALog
 import java.text.ParseException
 import java.text.ParsePosition
 import java.text.SimpleDateFormat
@@ -19,9 +21,6 @@ public object DateUtils {
 
     private val UTC = TimeZone.getTimeZone("UTC")
 
-    private val FORMAT_NO_MILLIS = format("yyyy-MM-dd'T'HH:mm:ss'Z'")
-    private val FORMAT_WITH_MILLIS = format("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'")
-
     /**
      * Matches the fractional-seconds component of an ISO 8601 timestamp (the `.` after
      * `HH:mm:ss` and one-or-more digits). Used to normalize the fraction to exactly 3
@@ -32,21 +31,33 @@ public object DateUtils {
     private val FRACTIONAL_SECONDS = Regex("""(\d{2}:\d{2}:\d{2})\.(\d+)""")
 
     /**
-     * RFC 7231 HTTP-date formats: IMF-fixdate (preferred) and the two obsolete forms
+     * ISO 8601 output pattern, second precision. The `'Z'` is a literal, not a zone letter:
+     * output is pinned to [UTC], so the offset is always zero. `X` renders identically on a
+     * modern platform but is rejected below API 24, so it must not be substituted here.
+     */
+    private const val OUTPUT_PATTERN: String = "yyyy-MM-dd'T'HH:mm:ss'Z'"
+
+    /** [OUTPUT_PATTERN] with fractional seconds. */
+    private const val OUTPUT_PATTERN_MILLIS: String = "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'"
+
+    /**
+     * RFC 7231 HTTP-date patterns: IMF-fixdate (preferred) and the two obsolete forms
      * (RFC 850 and asctime). All are anchored to GMT/UTC.
      */
-    private val HTTP_DATE_FORMATS = listOf(
+    @VisibleForTesting
+    internal val HTTP_DATE_PATTERNS: List<String> = listOf(
         "EEE, dd MMM yyyy HH:mm:ss 'GMT'",
         "EEEE, dd-MMM-yy HH:mm:ss 'GMT'",
         "EEE MMM d HH:mm:ss yyyy",
-    ).map(::format)
+    )
 
     /**
-     * ISO 8601 parse formats, ordered most-specific first. The first format that consumes
+     * ISO 8601 parse patterns, ordered most-specific first. The first format that consumes
      * the entire input wins. `XXX`/`XX` accept `Z`, `±HH:MM`, or `±HHMM`. Inputs are
      * normalized to 3-digit fractional seconds before parsing.
      */
-    private val PARSE_FORMATS = listOf(
+    @VisibleForTesting
+    internal val ISO_8601_PATTERNS: List<String> = listOf(
         "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
         "yyyy-MM-dd'T'HH:mm:ss.SSSXX",
         "yyyy-MM-dd'T'HH:mm:ssXXX",
@@ -62,7 +73,16 @@ public object DateUtils {
         "yyyy-MM-dd",
         "yyyy-MM",
         "yyyy",
-    ).map(::format)
+    )
+
+    // Not routed through formats(): a skipped output pattern leaves nothing to format with.
+    private val FORMAT_NO_MILLIS = strictFormat(OUTPUT_PATTERN)
+
+    private val FORMAT_WITH_MILLIS = strictFormat(OUTPUT_PATTERN_MILLIS)
+
+    private val HTTP_DATE_FORMATS = formats(HTTP_DATE_PATTERNS)
+
+    private val PARSE_FORMATS = formats(ISO_8601_PATTERNS)
 
     private val lock = Any()
 
@@ -156,6 +176,35 @@ public object DateUtils {
         return synchronized(lock) { format.format(Date(instant.toEpochMilli())) }
     }
 
-    private fun format(pattern: String): SimpleDateFormat =
+    /** Builds a format, throwing if the platform rejects the pattern. */
+    private fun strictFormat(pattern: String): SimpleDateFormat =
         SimpleDateFormat(pattern, Locale.US).apply { timeZone = UTC }
+
+    /**
+     * Builds a [SimpleDateFormat] for each pattern, skipping any the platform rejects.
+     *
+     * Which pattern letters `SimpleDateFormat` accepts varies by API level, and it throws on
+     * one it doesn't know. Skipping costs a single input form; letting it propagate would fail
+     * this object's initializer, after which every call here throws `NoClassDefFoundError` for
+     * the life of the process. `DateUtilsTest` fails the build if a declared pattern is
+     * skipped, so the list cannot narrow unnoticed.
+     *
+     * The output formats are the only ones built strictly. Building a parse list that way
+     * reinstates the failure, and no unit test can observe which builder a field used.
+     *
+     * @param patterns The patterns to build, in priority order.
+     * @return The formats this platform accepts, in the same order.
+     */
+    @VisibleForTesting
+    internal fun formats(patterns: List<String>): List<SimpleDateFormat> =
+        patterns.mapNotNull { pattern ->
+            try {
+                strictFormat(pattern)
+            } catch (e: RuntimeException) {
+                // Runs during class initialization, so nothing may escape — not even a log
+                // handler the integrator supplied.
+                runCatching { UALog.e(e) { "Skipping unsupported date pattern: $pattern" } }
+                null
+            }
+        }
 }
