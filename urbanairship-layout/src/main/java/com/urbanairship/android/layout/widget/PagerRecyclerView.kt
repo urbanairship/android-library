@@ -6,6 +6,7 @@ import android.graphics.Rect
 import android.util.DisplayMetrics
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
@@ -40,7 +41,12 @@ internal class PagerRecyclerView(
 
     private var listener: PagerView.OnScrollListener? = null
 
+    /** Each page's own height, by position, from the last time it was measured. */
+    private val pageHeights = mutableMapOf<Int, Int>()
+
     fun refresh() {
+        // Heights are kept by position, and a branch can put another page there.
+        pageHeights.clear()
         adapter.setItems(model.pages)
     }
 
@@ -171,6 +177,54 @@ internal class PagerRecyclerView(
         return (position * width + pushedOut).toFloat()
     }
 
+    /**
+     * Sizes a pager with no height of its own as iOS does: as tall as the taller of its first page
+     * and the page showing, with a shorter page centred.
+     *
+     * A wrap-content `RecyclerView` takes its height from whatever pages its first layout placed
+     * and never measures again on a page turn, so on its own it stays at the first page's height
+     * and clips a taller one. Pages of 60, 300, 30 and 200 come out 60, 300, 60 and 200.
+     */
+    override fun onMeasure(widthSpec: Int, heightSpec: Int) {
+        val hugs = MeasureSpec.getMode(heightSpec) != MeasureSpec.EXACTLY
+        if (::adapter.isInitialized && adapter.hugsPages != hugs) {
+            adapter.hugsPages = hugs
+            for (index in 0 until childCount) {
+                (getChildAt(index) as? ViewGroup)?.let(adapter::placePage)
+            }
+        }
+
+        super.onMeasure(widthSpec, heightSpec)
+        if (!hugs) return
+
+        measurePages(heightSpec)
+        val showing = getDisplayedItemPosition().takeIf { it != NO_POSITION } ?: previousPosition
+        val tallest = maxOf(pageHeights[0] ?: 0, pageHeights[showing] ?: 0)
+        if (tallest == 0) return
+        setMeasuredDimension(measuredWidth, resolveSize(tallest + paddingTop + paddingBottom, heightSpec))
+    }
+
+    /**
+     * Measures each laid-out page at its own height, within what the pager may take.
+     *
+     * Asked directly rather than read back: `RecyclerView` keeps a page's last measurement while
+     * it still fits the spec, and a page laid out in a shorter row would never grow past it.
+     */
+    private fun measurePages(heightSpec: Int) {
+        val pageHeightSpec = when (MeasureSpec.getMode(heightSpec)) {
+            MeasureSpec.UNSPECIFIED -> MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+            else -> MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(heightSpec), MeasureSpec.AT_MOST)
+        }
+        for (index in 0 until childCount) {
+            val holder = getChildAt(index) as? ViewGroup ?: continue
+            val position = getChildAdapterPosition(holder)
+            val page = holder.getChildAt(0) ?: continue
+            if (position == NO_POSITION) continue
+            page.measure(MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.EXACTLY), pageHeightSpec)
+            pageHeights[position] = page.measuredHeight
+        }
+    }
+
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
         super.onLayout(changed, l, t, r, b)
         // A parallax background reads this before the first scroll, not just after: a pager
@@ -226,6 +280,8 @@ internal class PagerRecyclerView(
                 if (position != NO_POSITION && position != previousPosition) {
                     listener?.onScrollTo(position, isInternalScroll)
                     previousPosition = position
+                    // The height depends on the page showing; see `onMeasure`.
+                    if (adapter.hugsPages) requestLayout()
                 } else if (position != NO_POSITION && isInternalScroll) {
                     // Scroll ended at the same position — the programmatic scroll
                     // was interrupted/snapped back. Notify so state can be corrected.

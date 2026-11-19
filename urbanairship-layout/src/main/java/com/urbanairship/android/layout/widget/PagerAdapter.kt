@@ -2,6 +2,7 @@
 package com.urbanairship.android.layout.widget
 
 import android.content.Context
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -20,6 +21,24 @@ internal class PagerAdapter (
 
     private val items = mutableListOf<BaseModel<*, *, *>>()
 
+    /**
+     * Whether the pager takes its height from its pages. Each page then keeps its own height,
+     * centred in the row, rather than filling it.
+     */
+    var hugsPages = false
+
+    /** Lays out [holder]'s page to fill the row, or at its own height centred in it. */
+    fun placePage(holder: ViewGroup) {
+        val page = holder.getChildAt(0) ?: return
+        page.layoutParams = pageLayoutParams()
+    }
+
+    private fun pageLayoutParams() = FrameLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        if (hugsPages) ViewGroup.LayoutParams.WRAP_CONTENT else ViewGroup.LayoutParams.MATCH_PARENT,
+        Gravity.CENTER_VERTICAL
+    )
+
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
         return ViewHolder(parent.context)
     }
@@ -27,7 +46,7 @@ internal class PagerAdapter (
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
         val model = getItemAtPosition(position)
         holder.container.id = pagerModel.getPageViewId(position)
-        holder.bind(model, viewEnvironment)
+        holder.bind(model, viewEnvironment, pageLayoutParams())
     }
 
     override fun onViewRecycled(holder: ViewHolder) {
@@ -76,11 +95,13 @@ internal class PagerAdapter (
 
         constructor(context: Context) : this(FrameLayout(context))
 
-        fun bind(item: BaseModel<*, *, *>, viewEnvironment: ViewEnvironment) {
+        fun bind(
+            item: BaseModel<*, *, *>,
+            viewEnvironment: ViewEnvironment,
+            layoutParams: FrameLayout.LayoutParams
+        ) {
             val view: View = item.createView(itemView.context, viewEnvironment, null)
-            container.addView(
-                view, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
-            )
+            container.addView(view, layoutParams)
 
             // Register a listener, so we can request insets when the view is attached.
             LayoutUtils.doOnAttachToWindow(itemView, Runnable { ViewCompat.requestApplyInsets(itemView) })
