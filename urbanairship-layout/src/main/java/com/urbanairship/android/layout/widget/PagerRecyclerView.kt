@@ -45,9 +45,12 @@ internal class PagerRecyclerView(
     private val pageHeights = mutableMapOf<Int, Int>()
 
     fun refresh() {
-        // Heights are kept by position, and a branch can put another page there.
-        pageHeights.clear()
-        adapter.setItems(model.pages)
+        // Heights are kept by position, so they go when a branch puts another page there, and
+        // only then: page 0 is often off screen, and nothing would measure it again.
+        if (adapter.setItems(model.pages)) {
+            pageHeights.clear()
+            requestLayout()
+        }
     }
 
     fun configure() {

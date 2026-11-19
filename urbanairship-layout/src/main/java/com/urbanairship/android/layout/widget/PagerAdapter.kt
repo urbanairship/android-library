@@ -66,9 +66,15 @@ internal class PagerAdapter (
         return items[position]
     }
 
-    fun setItems(items: List<BaseModel<*, *, *>>) {
+    /**
+     * Replaces the pages, animating what changed.
+     *
+     * @param items the pages, in order
+     * @return `true` if the pages changed, `false` if they were already these
+     */
+    fun setItems(items: List<BaseModel<*, *, *>>): Boolean {
         if (this.items == items) {
-            return
+            return false
         }
 
         val old = this.items.toList()
@@ -87,6 +93,7 @@ internal class PagerAdapter (
         this.items.clear()
         this.items.addAll(items)
         diff.dispatchUpdatesTo(this)
+        return true
     }
 
     class ViewHolder private constructor(
