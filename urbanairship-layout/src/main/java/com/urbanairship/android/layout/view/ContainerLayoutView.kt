@@ -11,6 +11,7 @@ import android.util.SparseBooleanArray
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.WindowInsets
 import android.widget.FrameLayout
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.graphics.Insets
@@ -45,7 +46,6 @@ import com.urbanairship.android.layout.widget.statesLength
 import com.urbanairship.android.layout.widget.ItemWrapper
 import com.urbanairship.android.layout.widget.LengthBasisProvider
 import com.urbanairship.android.layout.widget.ShrinkableView
-import androidx.core.view.OnApplyWindowInsetsListener as OnApplyWindowInsetsListenerCompat
 
 internal class ContainerLayoutView(
     context: Context,
@@ -79,6 +79,7 @@ internal class ContainerLayoutView(
     // the item rather than the frame: the frame's params are ours to rewrite during measurement,
     // while the declaration never changes.
     private val itemDeclarations = mutableListOf<Pair<Size, View>>()
+    private val insetsHandler: WindowInsetsHandler
 
     // Never touched by measure/layout above -- see `BackgroundsPainter`.
     private val backgroundsPainter = BackgroundsPainter(context, viewEnvironment) {
@@ -105,7 +106,7 @@ internal class ContainerLayoutView(
         videoBackgrounds.addTo(this)
         addItems(model.items, constraintBuilder)
         constraintBuilder.build().applyTo(this)
-        ViewCompat.setOnApplyWindowInsetsListener(this, WindowInsetsListener(constraintBuilder))
+        insetsHandler = WindowInsetsHandler(constraintBuilder)
 
         layoutTransition = LayoutTransition().apply {
             // Prevent unwanted flickering when switching visibility between two views
@@ -666,23 +667,34 @@ internal class ContainerLayoutView(
         }
     }
 
-    private inner class WindowInsetsListener(
+    /**
+     * Applies [insets] to the item frames, each one once, and returns them unchanged.
+     *
+     * Skips `ViewGroup`'s dispatch, which would redispatch to every frame after
+     * [WindowInsetsHandler] gave each its own insets, overwriting what an `ignore_safe_area`
+     * frame received.
+     *
+     * @param insets the insets from our parent.
+     * @return [insets], unconsumed.
+     */
+    override fun dispatchApplyWindowInsets(insets: WindowInsets): WindowInsets {
+        insetsHandler.apply(WindowInsetsCompat.toWindowInsetsCompat(insets, this))
+        return insets
+    }
+
+    private inner class WindowInsetsHandler(
         private val constraintBuilder: ConstraintSetBuilder
-    ) : OnApplyWindowInsetsListenerCompat {
+    ) {
         // What the frames' margins were last built from; construction applies no insets.
         private var marginInsets = Insets.NONE
         private var marginsRtl = false
 
-        override fun onApplyWindowInsets(
-            v: View,
-            windowInsets: WindowInsetsCompat
-        ): WindowInsetsCompat {
-            val applied = ViewCompat.onApplyWindowInsets(v, windowInsets)
-            if (applied.isConsumed) {
-                return WindowInsetsCompat.CONSUMED
-            }
+        // Not through View.onApplyWindowInsets: outside View.dispatchApplyWindowInsets it falls
+        // back to fitSystemWindows, which dispatches to us again.
+        fun apply(applied: WindowInsetsCompat) {
+            if (applied.isConsumed) return
             val insets = applied.getInsets(WindowInsetsCompat.Type.systemBars())
-            val isRtl = v.isLayoutRtl
+            val isRtl = this@ContainerLayoutView.isLayoutRtl
             // Zero system bars still dispatch: children need the IME and cutout insets, and
             // margins built from earlier non-zero insets need resetting.
             val updateMargins = insets != marginInsets || isRtl != marginsRtl
@@ -710,7 +722,6 @@ internal class ContainerLayoutView(
             if (constraintsChanged) {
                 constraintBuilder.build().applyTo(this@ContainerLayoutView)
             }
-            return applied.inset(insets)
         }
     }
 

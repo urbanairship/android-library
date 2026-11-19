@@ -4,6 +4,7 @@ package com.urbanairship.android.layout.view
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.view.View
+import android.view.ViewGroup
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
@@ -119,6 +120,69 @@ public class ContainerWindowInsetsTest {
         assertEquals(0, lp.topMargin)
     }
 
+    @Test
+    public fun testNestedItemKeepsInsetsUnderAnIgnoringItem() {
+        val outer = build(
+            """
+            {
+              "type": "container",
+              "items": [
+                {
+                  "position": {"horizontal": "center", "vertical": "center"},
+                  "size": {"width": "100%", "height": "100%"},
+                  "ignore_safe_area": true,
+                  "view": {
+                    "type": "container",
+                    "items": [
+                      {
+                        "position": {"horizontal": "center", "vertical": "top"},
+                        "size": {"width": "100%", "height": 50},
+                        "view": {"type": "empty_view"}
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+            """.trimIndent()
+        )
+        outer.applyInsets(systemBars = Insets.of(0, TOP_INSET, 0, 0))
+        layout(outer)
+
+        val inner = (outer.getChildAt(0) as ViewGroup).getChildAt(0) as ContainerLayoutView
+        val lp = inner.getChildAt(0).layoutParams as ConstraintLayout.LayoutParams
+        assertEquals(TOP_INSET, lp.topMargin)
+    }
+
+    @Test
+    public fun testIgnoringItemGetsFullInsets() {
+        val view = build(
+            """
+            {
+              "type": "container",
+              "items": [
+                {
+                  "position": {"horizontal": "center", "vertical": "center"},
+                  "size": {"width": "100%", "height": "100%"},
+                  "ignore_safe_area": true,
+                  "view": {"type": "empty_view"}
+                }
+              ]
+            }
+            """.trimIndent()
+        )
+        val received = mutableListOf<WindowInsetsCompat>()
+        ViewCompat.setOnApplyWindowInsetsListener(view.getChildAt(0)) { _, insets ->
+            received.add(insets)
+            insets
+        }
+
+        view.applyInsets(systemBars = Insets.of(0, TOP_INSET, 0, 0))
+
+        assertEquals(1, received.size)
+        assertEquals(TOP_INSET, received[0].getInsets(WindowInsetsCompat.Type.systemBars()).top)
+    }
+
     private fun View.applyInsets(systemBars: Insets, ime: Insets = Insets.NONE) {
         val insets = WindowInsetsCompat.Builder()
             .setInsets(WindowInsetsCompat.Type.systemBars(), systemBars)
@@ -131,6 +195,12 @@ public class ContainerWindowInsetsTest {
         val spec = View.MeasureSpec.makeMeasureSpec(SIZE, View.MeasureSpec.EXACTLY)
         view.measure(spec, spec)
         view.layout(0, 0, SIZE, SIZE)
+    }
+
+    private fun build(json: String): ContainerLayoutView {
+        val info = ViewInfo.viewInfoFromJson(JsonValue.parseString(json).requireMap())
+        val model = LayoutViewModel().getOrCreateModel(info, mockEnv) as ContainerLayoutModel
+        return model.createView(context, viewEnv, null) as ContainerLayoutView
     }
 
     private fun container(): ContainerLayoutView {
