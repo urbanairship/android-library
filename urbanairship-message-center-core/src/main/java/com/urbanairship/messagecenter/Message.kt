@@ -154,7 +154,7 @@ public class Message @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) public construc
     public fun markUnread() {
         if (!isUnreadClient) {
             isUnreadClient = true
-            inbox.markMessagesRead(this.id)
+            inbox.markMessagesUnread(this.id)
         }
     }
 
