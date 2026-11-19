@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
@@ -28,6 +29,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -84,6 +86,29 @@ public class ContainerWindowInsetsTest {
         view.layoutDirection = View.LAYOUT_DIRECTION_RTL
         view.applyInsets(systemBars = Insets.of(LEFT_INSET, 0, RIGHT_INSET, 0))
         layout(view)
+
+        val frame = view.getChildAt(0)
+        assertEquals(MARGIN_END + LEFT_INSET, frame.left)
+        assertEquals(SIZE - MARGIN_START - RIGHT_INSET, frame.right)
+    }
+
+    @Test
+    public fun testSideInsetsFollowADirectionChange() {
+        val view = container()
+        val window = FakeWindow(context).apply {
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            addView(view)
+        }
+        window.applyInsets(systemBars = Insets.of(LEFT_INSET, 0, RIGHT_INSET, 0))
+        layout(window)
+        assertEquals(0, window.insetRequests)
+
+        window.layoutDirection = View.LAYOUT_DIRECTION_RTL
+        layout(window)
+        // The platform resolves RTL properties in steps, each calling onRtlPropertiesChanged.
+        assertTrue(window.insetRequests > 0)
+        window.applyInsets(systemBars = Insets.of(LEFT_INSET, 0, RIGHT_INSET, 0))
+        layout(window)
 
         val frame = view.getChildAt(0)
         assertEquals(MARGIN_END + LEFT_INSET, frame.left)
@@ -222,6 +247,17 @@ public class ContainerWindowInsetsTest {
         val info = ViewInfo.viewInfoFromJson(json)
         val model = LayoutViewModel().getOrCreateModel(info, mockEnv) as ContainerLayoutModel
         return model.createView(context, viewEnv, null) as ContainerLayoutView
+    }
+
+    /** Counts `requestApplyInsets` calls from below, which a real window answers with a dispatch. */
+    private class FakeWindow(context: Context) : FrameLayout(context) {
+        var insetRequests = 0
+            private set
+
+        @Deprecated("Deprecated in Java")
+        override fun requestFitSystemWindows() {
+            insetRequests++
+        }
     }
 
     private companion object {

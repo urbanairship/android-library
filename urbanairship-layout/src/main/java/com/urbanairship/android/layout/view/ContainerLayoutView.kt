@@ -682,17 +682,37 @@ internal class ContainerLayoutView(
         return insets
     }
 
+    override fun onRtlPropertiesChanged(layoutDirection: Int) {
+        super.onRtlPropertiesChanged(layoutDirection)
+        // A direction change alone redispatches no insets, e.g. a locale change the host
+        // activity handles itself, or an ancestor's layoutDirection set at runtime.
+        if (insetsHandler.marginsNeedRebuild(layoutDirection == LAYOUT_DIRECTION_RTL)) {
+            ViewCompat.requestApplyInsets(this)
+        }
+    }
+
     private inner class WindowInsetsHandler(
         private val constraintBuilder: ConstraintSetBuilder
     ) {
         // What the frames' margins were last built from; construction applies no insets.
         private var marginInsets = Insets.NONE
         private var marginsRtl = false
+        private var hasInsets = false
+
+        /**
+         * Returns whether the margins were built from insets for the other direction.
+         *
+         * False before any insets arrive: the first dispatch builds them for the current direction.
+         * @param isRtl the direction the container now resolves to.
+         * @return true if insets need redispatching to move the margins.
+         */
+        fun marginsNeedRebuild(isRtl: Boolean): Boolean = hasInsets && isRtl != marginsRtl
 
         // Not through View.onApplyWindowInsets: outside View.dispatchApplyWindowInsets it falls
         // back to fitSystemWindows, which dispatches to us again.
         fun apply(applied: WindowInsetsCompat) {
             if (applied.isConsumed) return
+            hasInsets = true
             val insets = applied.getInsets(WindowInsetsCompat.Type.systemBars())
             val isRtl = this@ContainerLayoutView.isLayoutRtl
             // Zero system bars still dispatch: children need the IME and cutout insets, and
