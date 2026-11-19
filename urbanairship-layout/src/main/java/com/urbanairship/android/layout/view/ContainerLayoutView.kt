@@ -29,6 +29,7 @@ import com.urbanairship.android.layout.property.Margin
 import com.urbanairship.android.layout.util.ConstraintSetBuilder
 import com.urbanairship.android.layout.util.LayoutUtils
 import com.urbanairship.android.layout.util.ResourceUtils
+import com.urbanairship.android.layout.util.isLayoutRtl
 import com.urbanairship.android.layout.property.Size
 import com.urbanairship.android.layout.widget.AutoSizeProvider
 import com.urbanairship.android.layout.widget.BackgroundsPainter
@@ -668,15 +669,25 @@ internal class ContainerLayoutView(
     private inner class WindowInsetsListener(
         private val constraintBuilder: ConstraintSetBuilder
     ) : OnApplyWindowInsetsListenerCompat {
+        // What the frames' margins were last built from; construction applies no insets.
+        private var marginInsets = Insets.NONE
+        private var marginsRtl = false
+
         override fun onApplyWindowInsets(
             v: View,
             windowInsets: WindowInsetsCompat
         ): WindowInsetsCompat {
             val applied = ViewCompat.onApplyWindowInsets(v, windowInsets)
-            val insets = applied.getInsets(WindowInsetsCompat.Type.systemBars())
-            if (applied.isConsumed || insets == Insets.NONE) {
+            if (applied.isConsumed) {
                 return WindowInsetsCompat.CONSUMED
             }
+            val insets = applied.getInsets(WindowInsetsCompat.Type.systemBars())
+            val isRtl = v.isLayoutRtl
+            // Zero system bars still dispatch: children need the IME and cutout insets, and
+            // margins built from earlier non-zero insets need resetting.
+            val updateMargins = insets != marginInsets || isRtl != marginsRtl
+            marginInsets = insets
+            marginsRtl = isRtl
 
             var constraintsChanged = false
             for (i in 0 until childCount) {
@@ -688,10 +699,12 @@ internal class ContainerLayoutView(
                     ViewCompat.dispatchApplyWindowInsets(child, applied)
                 } else {
                     ViewCompat.dispatchApplyWindowInsets(child, applied.inset(insets))
-                    // Handle insets by adding onto the child frame's margins.
-                    val margin = frameMargins[child.id]
-                    constraintBuilder.margin(margin, insets, child.id)
-                    constraintsChanged = true
+                    if (updateMargins) {
+                        // Handle insets by adding onto the child frame's margins.
+                        val margin = frameMargins[child.id]
+                        constraintBuilder.margin(margin, insets, isRtl, child.id)
+                        constraintsChanged = true
+                    }
                 }
             }
             if (constraintsChanged) {

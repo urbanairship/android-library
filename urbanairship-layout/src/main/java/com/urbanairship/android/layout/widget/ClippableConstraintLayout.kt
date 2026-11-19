@@ -5,6 +5,7 @@ import android.content.Context
 import android.util.AttributeSet
 import androidx.annotation.Dimension
 import androidx.annotation.MainThread
+import androidx.annotation.RequiresApi
 import androidx.constraintlayout.widget.ConstraintLayout
 
 public open class ClippableConstraintLayout @JvmOverloads public constructor(
@@ -28,6 +29,7 @@ public open class ClippableConstraintLayout @JvmOverloads public constructor(
      * {@inheritDoc}
      */
     @MainThread
+    @RequiresApi(api = 30)
     override fun setClipPathBorderRadius(borderRadii: FloatArray?) {
         clippableViewDelegate.setClipPathBorderRadii(this, borderRadii)
     }
