@@ -137,6 +137,9 @@ internal class SubscriptionsController(
         stream = modelScope.launch {
             val error = try {
                 updates.snapshots.collect { result ->
+                    if (isReleased) {
+                        return@collect
+                    }
                     // A failure throws, which ends the stream.
                     val snapshot = result.getOrThrow()
                     subscriptionsState.update { State.Subscriptions.Loaded(identifier, snapshot) }
@@ -150,6 +153,10 @@ internal class SubscriptionsController(
             } catch (e: Exception) {
                 UALog.w(e) { "Failed to load subscriptions" }
                 SubscriptionsError.FAILED
+            }
+
+            if (isReleased) {
+                return@launch
             }
 
             subscriptionsState.update { State.Subscriptions.Error(identifier, error) }
