@@ -68,6 +68,19 @@ public class ScoreViewTest {
     }
 
     @Test
+    public fun testWrappedItemsMirrorInRtl() {
+        context.applicationInfo.flags =
+            context.applicationInfo.flags or ApplicationInfo.FLAG_SUPPORTS_RTL
+        val ltr = wrappedScore(selectedFontSize = 14).children()
+        val rtl = wrappedScore(selectedFontSize = 14, rtl = true).children()
+
+        ltr.zip(rtl).forEach { (l, r) ->
+            assertEquals(rowWidth - l.right, r.left)
+            assertEquals(l.top, r.top)
+        }
+    }
+
+    @Test
     public fun testAFewItemsAreAsBigAsTheirText() {
         val items = scoreRow(start = 1, end = 3, rowHeight = null).children()
 
@@ -125,13 +138,15 @@ public class ScoreViewTest {
     /** The items of a wrapping score, which size themselves rather than sharing out a row. */
     private fun wrappedScore(
         selectedFontSize: Int,
-        unselectedFontSize: Int = selectedFontSize
+        unselectedFontSize: Int = selectedFontSize,
+        rtl: Boolean = false
     ): WrappingViewGroup =
-        wrappedScoreView(selectedFontSize, unselectedFontSize).getChildAt(0) as WrappingViewGroup
+        wrappedScoreView(selectedFontSize, unselectedFontSize, rtl).getChildAt(0) as WrappingViewGroup
 
     private fun wrappedScoreView(
         selectedFontSize: Int,
-        unselectedFontSize: Int = selectedFontSize
+        unselectedFontSize: Int = selectedFontSize,
+        rtl: Boolean = false
     ): ScoreView {
         val style = ScoreStyle.WrappingNumberRange.fromJson(
             jsonMapOf(
@@ -149,6 +164,7 @@ public class ScoreViewTest {
         every { model.viewInfo.style } returns style
 
         val view = ScoreView(context, model)
+        if (rtl) view.layoutDirection = View.LAYOUT_DIRECTION_RTL
         shadowOf(Looper.getMainLooper()).idle()
         view.measure(
             View.MeasureSpec.makeMeasureSpec(rowWidth, View.MeasureSpec.EXACTLY),
