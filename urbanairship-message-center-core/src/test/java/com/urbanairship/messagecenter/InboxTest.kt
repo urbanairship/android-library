@@ -81,7 +81,7 @@ public class InboxTest {
         clock.currentTime += (sleep.inWholeMilliseconds).milliseconds
     }
 
-    private val dataStore = PreferenceStore.inMemoryStore(context)
+    private val dataStore = PreferenceStore.inMemoryStore(context, testDispatcher)
 
     private val runtimeConfig = TestAirshipRuntimeConfig(
         RemoteConfig(

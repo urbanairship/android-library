@@ -16,6 +16,9 @@ import android.widget.AdapterView
 import android.widget.LinearLayout
 import android.widget.Spinner
 import androidx.appcompat.widget.AppCompatEditText
+import androidx.core.view.AccessibilityDelegateCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.core.view.children
 import androidx.core.view.isVisible
 import com.urbanairship.android.layout.R
@@ -26,7 +29,7 @@ import com.urbanairship.android.layout.model.TextInputModel
 import com.urbanairship.android.layout.property.FormInputType
 import com.urbanairship.android.layout.util.LayoutUtils
 import com.urbanairship.android.layout.util.ResourceUtils.spToPx
-import com.urbanairship.android.layout.util.ifNotEmpty
+import com.urbanairship.android.layout.util.findLabelTextFor
 import com.urbanairship.android.layout.util.isActionUp
 import com.urbanairship.android.layout.util.textChanges
 import com.urbanairship.android.layout.widget.TappableView
@@ -67,9 +70,19 @@ internal class TextInputView(
 
         LayoutUtils.applyTextInputModel(input, model)
 
-        // Set content description on the EditText instead of the parent
-        model.contentDescription(context).ifNotEmpty {
-            input.contentDescription = it
+        // The EditText, not this wrapper, is what TalkBack focuses.
+        model.contentDescription(context)?.ifBlank { null }?.let { description ->
+            input.contentDescription = description
+            ViewCompat.setAccessibilityDelegate(input, object : AccessibilityDelegateCompat() {
+                override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfoCompat) {
+                    super.onInitializeAccessibilityNodeInfo(host, info)
+                    // Beside a label, the description follows the field's text rather than replacing it.
+                    if (host.findLabelTextFor(host.id) != null) {
+                        info.contentDescription = null
+                        info.tooltipText = description
+                    }
+                }
+            })
         }
 
         model.listener = object : TextInputModel.Listener {

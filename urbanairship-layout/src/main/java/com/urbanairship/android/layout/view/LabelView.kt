@@ -421,9 +421,12 @@ internal class LabelView(
         lastState = null
     }
 
-    /** A label's description, else its text as shown, less the placeholders its icons ride on. */
+    /**
+     * A label's description, else its text as shown, less the placeholders its icons ride on. An
+     * empty description counts as none, as it does for the label's own content description.
+     */
     override fun buttonDescription(): String? =
-        model.contentDescription(context) ?: text?.toString()?.replace(ICON_PLACEHOLDER, "")?.trim()
+        model.contentDescription(context)?.ifEmpty { null } ?: text?.toString()?.replace(ICON_PLACEHOLDER, "")?.trim()
 }
 
 /**

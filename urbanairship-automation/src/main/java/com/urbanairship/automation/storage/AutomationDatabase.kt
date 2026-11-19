@@ -11,7 +11,9 @@ import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import com.urbanairship.config.AirshipRuntimeConfig
+import com.urbanairship.db.RetryingSQLiteOpenHelper
 import com.urbanairship.json.JsonTypeConverters
 import java.io.File
 
@@ -83,12 +85,18 @@ public abstract class AutomationDatabase public constructor() : RoomDatabase() {
             }
         }
 
+        internal fun databaseFile(context: Context, config: AirshipRuntimeConfig): File {
+            val name = config.configOptions.appKey + "_in-app-automation"
+            return File(ContextCompat.getNoBackupFilesDir(context), name)
+        }
+
         public fun createDatabase(
             context: Context, config: AirshipRuntimeConfig
         ): AutomationDatabase {
-            val name = config.configOptions.appKey + "_in-app-automation"
-            val path = File(ContextCompat.getNoBackupFilesDir(context), name).absolutePath
+            val path = databaseFile(context, config).absolutePath
+            val openHelperFactory = RetryingSQLiteOpenHelper.Factory(FrameworkSQLiteOpenHelperFactory(), false)
             return databaseBuilder(context, AutomationDatabase::class.java, path)
+                .openHelperFactory(openHelperFactory)
                 .addMigrations(
                     MIGRATION_1_2,
                     MIGRATION_2_3,

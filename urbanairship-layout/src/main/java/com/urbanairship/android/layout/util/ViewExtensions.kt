@@ -14,6 +14,8 @@ import android.text.TextPaint
 import android.text.TextWatcher
 import android.text.style.ClickableSpan
 import android.text.style.ForegroundColorSpan
+import android.text.style.SubscriptSpan
+import android.text.style.SuperscriptSpan
 import android.text.style.URLSpan
 import android.util.Patterns
 import android.view.KeyEvent
@@ -30,6 +32,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.core.text.method.LinkMovementMethodCompat
 import androidx.core.text.toSpannable
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.core.view.descendants
 import com.urbanairship.android.layout.gestures.PagerGestureEvent
 import com.urbanairship.android.layout.property.Border
@@ -39,6 +42,7 @@ import com.urbanairship.android.layout.property.resolveHighlightColor
 import com.urbanairship.android.layout.property.resolveHighlightCornerRadius
 import com.urbanairship.android.layout.property.resolvedLinkColor
 import com.urbanairship.android.layout.property.underlineLinks
+import com.urbanairship.android.layout.view.ButtonDescriptionSource
 import com.urbanairship.android.layout.view.PagerView
 import com.urbanairship.android.layout.view.ScoreView
 import com.urbanairship.android.layout.widget.AutoSizeProvider
@@ -313,6 +317,7 @@ internal fun TextView.setHtml(
             // Before the links, so a link inside a color span keeps its own color.
             convertColorSpans(NamedColorsContext.colorsOf(context).resolveAll(context))
             convertUrlSpans(underlineLinks, linkColor)
+            convertScriptSpans(textSize)
             // The highlight reads its geometry off the laid-out text, so we pass it via a
             // block so that RoundedBackgroundSpan can always operate on the current layout.
             convertHighlightSpans(highlightColor, highlightCornerRadius) { this@setHtml.layout }
@@ -373,6 +378,26 @@ private fun Spannable.convertColorSpans(colors: List<Int>) {
                 setSpan(ForegroundColorSpan(color), start, end, flags)
             }
         }
+}
+
+/**
+ * Replaces the framework's superscript and subscript spans with [ScriptSpan]s sized from [baseTextSize].
+ *
+ * @param baseTextSize The label's text size, in pixels.
+ */
+private fun Spannable.convertScriptSpans(baseTextSize: Float) {
+    getSpans(0, length, SuperscriptSpan::class.java)?.forEach { span ->
+        replaceSpan(span, ScriptSpan(baseTextSize, superscript = true))
+    }
+    getSpans(0, length, SubscriptSpan::class.java)?.forEach { span ->
+        replaceSpan(span, ScriptSpan(baseTextSize, superscript = false))
+    }
+}
+
+/** Puts [replacement] over the same text and with the same flags as [span], then removes [span]. */
+private fun Spannable.replaceSpan(span: Any, replacement: Any) {
+    setSpan(replacement, getSpanStart(span), getSpanEnd(span), getSpanFlags(span))
+    removeSpan(span)
 }
 
 /** Replaces URLSpans with ClickableSpans. */
@@ -505,4 +530,39 @@ internal fun View.findLabelFor(id: Int): View? {
         return null
     }
     return search(rootView)
+}
+
+/**
+ * Returns what the label that names [id] reads as, or null when there is no label or it reads
+ * as blank, as an icon-only label does.
+ *
+ * @param id the labelled view's id, as its label's `labelFor` holds it.
+ * @return the label's description, else its text.
+ */
+internal fun View.findLabelTextFor(id: Int): String? =
+    (findLabelFor(id) as? ButtonDescriptionSource)?.buttonDescription()?.ifBlank { null }
+
+/**
+ * Names a form controller's node by the label that names [id], else by [description], else by
+ * [fallback]. Beside a label, [description] is read after the name as secondary text.
+ *
+ * A blank label or description counts as none, so `content_description: ""` falls back rather
+ * than naming the node with silence.
+ *
+ * @param host the controller's view.
+ * @param id the controller's view id, as its label's `labelFor` holds it.
+ * @param description the controller's own content description.
+ * @param fallback the name when there is neither, or null to keep the name the node already has.
+ */
+internal fun AccessibilityNodeInfoCompat.nameFormController(
+    host: View,
+    id: Int,
+    description: String?,
+    fallback: String?
+) {
+    val label = host.findLabelTextFor(id)
+    val ownDescription = description?.ifBlank { null }
+    (label ?: ownDescription ?: fallback)?.let { contentDescription = it }
+    // TalkBack reads a tooltip after the name; a hint would come before it.
+    if (label != null) ownDescription?.let { tooltipText = it }
 }

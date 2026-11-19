@@ -105,6 +105,14 @@ internal fun TvHomeScreen(
                 onClick = { onNavigate(QuickAccess.ThomasLayoutsHome) }
             )
         }
+
+        item {
+            HomeItem(
+                title = "Embedded in a scroll",
+                subtitle = "Focus an embedded view below the fold",
+                onClick = { onNavigate(QuickAccess.TvEmbeddedScroll) }
+            )
+        }
     }
 }
 
