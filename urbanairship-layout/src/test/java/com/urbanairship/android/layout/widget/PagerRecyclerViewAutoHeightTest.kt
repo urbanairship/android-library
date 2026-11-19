@@ -99,6 +99,24 @@ public class PagerRecyclerViewAutoHeightTest {
     }
 
     @Test
+    public fun aBranchChangeAfterThePageShowingKeepsTheFirstPagesHeight() {
+        val first = pageModel(300)
+        val showing = pageModel(60)
+        var pages = listOf(first, showing, pageModel(30))
+        val pager = buildPager { pages }
+        hug(pager)
+        pager.scrollToPosition(1)
+        hug(pager)
+        hug(pager)
+
+        pages = listOf(first, showing, pageModel(200))
+        pager.refresh()
+        hug(pager)
+
+        assertEquals(300, pager.measuredHeight)
+    }
+
+    @Test
     public fun aPagerWithAHeightKeepsIt() {
         val pager = buildPager(60, 300)
         pager.measure(
@@ -136,19 +154,23 @@ public class PagerRecyclerViewAutoHeightTest {
     }
 
     private fun buildPager(vararg pageHeights: Int): PagerRecyclerView {
-        val pageModels = pageHeights.map { height ->
-            mockk<AnyModel>(relaxed = true) {
-                every { createView(any(), any(), any()) } answers { FixedHeightView(context, height) }
-            }
-        }
+        val pageModels = pageHeights.map(::pageModel)
+        return buildPager { pageModels }
+    }
+
+    private fun buildPager(pageModels: () -> List<AnyModel>): PagerRecyclerView {
         val model: PagerModel = mockk(relaxed = true) {
             every { isSinglePage } returns false
             every { viewInfo } returns mockk(relaxed = true) {
                 every { isSwipeDisabled } returns false
             }
-            every { pages } returns pageModels
+            every { pages } answers { pageModels() }
         }
         return PagerRecyclerView(context, model, viewEnvironment)
+    }
+
+    private fun pageModel(height: Int): AnyModel = mockk(relaxed = true) {
+        every { createView(any(), any(), any()) } answers { FixedHeightView(context, height) }
     }
 
     /** A page whose content is a fixed height, whatever room it is offered. */

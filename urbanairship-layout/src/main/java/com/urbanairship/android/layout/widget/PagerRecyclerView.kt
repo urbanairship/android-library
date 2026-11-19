@@ -19,6 +19,7 @@ import androidx.recyclerview.widget.RecyclerView
 import androidx.recyclerview.widget.RecyclerViewAccessibilityDelegate
 import com.urbanairship.UALog
 import com.urbanairship.android.layout.environment.ViewEnvironment
+import com.urbanairship.android.layout.model.BaseModel
 import com.urbanairship.android.layout.model.PagerModel
 import com.urbanairship.android.layout.view.PagerView
 import kotlin.math.abs
@@ -41,8 +42,16 @@ internal class PagerRecyclerView(
 
     private var listener: PagerView.OnScrollListener? = null
 
-    /** Each page's own height, by position, from the last time it was measured. */
-    private val pageHeights = mutableMapOf<Int, Int>()
+    /**
+     * Each page's own height from the last time it was measured. Keyed by page, so a branch that
+     * reroutes the pager keeps the heights of pages still on it: page 0 is often off screen, and
+     * nothing would measure it again.
+     */
+    private val pageHeights = mutableMapOf<BaseModel<*, *, *>, Int>()
+
+    /** The height last measured for the page at [position], if it has been measured. */
+    private fun pageHeightAt(position: Int): Int? =
+        if (position in 0 until adapter.itemCount) pageHeights[adapter.getItemAtPosition(position)] else null
 
     /**
      * The page an auto-height pager is sized for: the one being paged to, from the moment the
@@ -59,10 +68,8 @@ internal class PagerRecyclerView(
     }
 
     fun refresh() {
-        // Heights are kept by position, so they go when a branch puts another page there, and
-        // only then: page 0 is often off screen, and nothing would measure it again.
         if (adapter.setItems(model.pages)) {
-            pageHeights.clear()
+            pageHeights.keys.retainAll(model.pages.toSet())
             requestLayout()
         }
     }
@@ -220,7 +227,7 @@ internal class PagerRecyclerView(
         if (scrollState == SCROLL_STATE_IDLE && !isInternalScroll) {
             getDisplayedItemPosition().takeIf { it != NO_POSITION }?.let { sizedFor = it }
         }
-        val tallest = maxOf(pageHeights[0] ?: 0, pageHeights[sizedFor] ?: 0)
+        val tallest = maxOf(pageHeightAt(0) ?: 0, pageHeightAt(sizedFor) ?: 0)
         if (tallest == 0) return
         setMeasuredDimension(measuredWidth, resolveSize(tallest + paddingTop + paddingBottom, heightSpec))
     }
@@ -242,13 +249,14 @@ internal class PagerRecyclerView(
             val holder = getChildAt(index) as? ViewGroup ?: continue
             val position = getChildAdapterPosition(holder)
             val page = holder.getChildAt(0) ?: continue
-            if (position == NO_POSITION) continue
+            if (position == NO_POSITION || position >= adapter.itemCount) continue
+            val item = adapter.getItemAtPosition(position)
             page.measure(MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.EXACTLY), pageHeightSpec)
             val measured = page.measuredHeight
             // A parent's second pass can offer less room than its first; a page cut to that room
             // keeps the taller height it measured before.
-            pageHeights[position] = if (isLimited && measured >= limit) {
-                maxOf(measured, pageHeights[position] ?: 0)
+            pageHeights[item] = if (isLimited && measured >= limit) {
+                maxOf(measured, pageHeights[item] ?: 0)
             } else {
                 measured
             }
@@ -276,7 +284,7 @@ internal class PagerRecyclerView(
             // already sized for their target in `scrollTo`.
             if (!isInternalScroll) sizeFor(getDisplayedItemPosition())
             // The page sized for may only attach once the slide brings it in, unmeasured.
-            if (adapter.hugsPages && pageHeights[sizedFor] == null &&
+            if (adapter.hugsPages && pageHeightAt(sizedFor) == null &&
                 findViewHolderForAdapterPosition(sizedFor) != null
             ) {
                 post { requestLayout() }
