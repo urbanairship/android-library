@@ -160,7 +160,7 @@ public class DelegatingDisplayAdapterTest
 
         every { asset.isCached("https://example.com/video.mp4") } returns true
 
-        makeAdapter(sceneMessage("video")).isReady.test {
+        makeAdapter(sceneMessage("video", prefetch = true)).isReady.test {
             assertTrue(awaitItem())
         }
     }
@@ -171,7 +171,7 @@ public class DelegatingDisplayAdapterTest
 
         every { asset.isCached("https://example.com/video.mp4") } returns false
 
-        makeAdapter(sceneMessage("video")).isReady.test {
+        makeAdapter(sceneMessage("video", prefetch = true)).isReady.test {
             assertFalse(awaitItem())
             isNetworkConnected.value = true
             assertTrue(awaitItem())
@@ -227,7 +227,25 @@ public class DelegatingDisplayAdapterTest
     }
 
 
-    private fun sceneMessage(mediaType: String): InAppMessage {
+    @Test
+    public fun testIsReadySceneMediaNotPrefetchedIgnoresCache(): TestResult = runTest {
+        activityMonitor.resumeActivity(mockk())
+
+        // Media the layout doesn't prefetch loads on display, so it needs the network
+        every { asset.isCached(any()) } returns true
+
+        for (message in listOf(sceneMessage("video"), sceneMessage("image", prefetch = false))) {
+            isNetworkConnected.value = false
+            makeAdapter(message).isReady.test {
+                assertFalse(awaitItem())
+                isNetworkConnected.value = true
+                assertTrue(awaitItem())
+            }
+        }
+    }
+
+    private fun sceneMessage(mediaType: String, prefetch: Boolean? = null): InAppMessage {
+        val flag = prefetch?.let { ", \"prefetch\": $it" } ?: ""
         val layout = AirshipLayout.fromJson(JsonValue.parseString("""
             { "layout": {
               "version": 1,
@@ -241,7 +259,7 @@ public class DelegatingDisplayAdapterTest
                 "type": "media",
                 "media_type": "$mediaType",
                 "media_fit": "center_inside",
-                "url": "https://example.com/video.mp4"
+                "url": "https://example.com/video.mp4"$flag
               }
             } }
         """))

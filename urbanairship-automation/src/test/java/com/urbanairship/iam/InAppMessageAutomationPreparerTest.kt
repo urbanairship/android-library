@@ -238,7 +238,8 @@ public class InAppMessageAutomationPreparerTest {
                       "type": "media",
                       "media_type": "video",
                       "media_fit": "center_inside",
-                      "url": "https://example.com/video.mp4"
+                      "url": "https://example.com/video.mp4",
+                      "prefetch": true
                     }
                   },
                   {

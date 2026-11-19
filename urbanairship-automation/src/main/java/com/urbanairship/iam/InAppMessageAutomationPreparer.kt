@@ -186,7 +186,7 @@ internal class InAppMessageAutomationPreparer(
             .getUrlInfos()
             .mapNotNull {
                 return@mapNotNull when(it.type) {
-                    UrlInfo.UrlType.IMAGE -> it.url
+                    UrlInfo.UrlType.IMAGE,
                     UrlInfo.UrlType.VIDEO -> if (it.prefetch) it.url else null
                     else -> null
                 }

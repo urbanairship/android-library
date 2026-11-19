@@ -5,6 +5,7 @@ package com.urbanairship.android.layout.util
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.urbanairship.android.layout.info.LayoutInfo
 import com.urbanairship.json.JsonValue
+import junit.framework.TestCase.assertFalse
 import junit.framework.TestCase.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -31,7 +32,7 @@ public class UrlInfoTest {
     @Test
     public fun testOnlyPlainVideoIsPrefetched() {
         fun urls(mediaType: String, url: String = "https://example.com/video.mp4") = UrlInfo.from(
-            LayoutInfo(JsonValue.parseString(mediaLayout(mediaType, url)).optMap()).view
+            LayoutInfo(JsonValue.parseString(mediaLayout(mediaType, url, prefetch = true)).optMap()).view
         )
 
         assertTrue(urls("video").single().let { it.type == UrlInfo.UrlType.VIDEO && it.prefetch })
@@ -42,8 +43,37 @@ public class UrlInfoTest {
         assertTrue(urls("video", "https://example.com/stream.mpd").single().let { !it.prefetch })
     }
 
+    /** Images are prefetched unless the layout opts out; video only when it opts in. */
+    @Test
+    public fun testMediaPrefetchFlag() {
+        fun prefetch(mediaType: String, prefetch: Boolean?, background: Boolean): Boolean {
+            val media = mediaJson(mediaType, "https://example.com/media", prefetch)
+            val view = if (background) """{ "type": "container", "items": [], "backgrounds": [$media] }""" else media
+            return UrlInfo.from(LayoutInfo(JsonValue.parseString(layout(view)).optMap()).view).single().prefetch
+        }
+
+        for (background in listOf(false, true)) {
+            assertTrue(prefetch("image", null, background))
+            assertFalse(prefetch("image", false, background))
+            assertFalse(prefetch("video", null, background))
+            assertTrue(prefetch("video", true, background))
+        }
+    }
+
     private companion object {
-        private fun mediaLayout(mediaType: String, url: String) = """
+        private fun mediaJson(mediaType: String, url: String, prefetch: Boolean?): String {
+            val flag = prefetch?.let { ", \"prefetch\": $it" } ?: ""
+            return """
+                {
+                  "type": "media",
+                  "media_type": "$mediaType",
+                  "media_fit": "center_inside",
+                  "url": "$url"$flag
+                }
+            """
+        }
+
+        private fun layout(view: String) = """
             {
               "version": 1,
               "presentation": {
@@ -52,14 +82,12 @@ public class UrlInfoTest {
                   "size": { "width": "100%", "height": "100%" }
                 }
               },
-              "view": {
-                "type": "media",
-                "media_type": "$mediaType",
-                "media_fit": "center_inside",
-                "url": "$url"
-              }
+              "view": $view
             }
         """
+
+        private fun mediaLayout(mediaType: String, url: String, prefetch: Boolean?) =
+            layout(mediaJson(mediaType, url, prefetch))
 
         // Adapted from the devapp MOBILE-5724-nub-stack-image-view.yaml sample, with an
         // image_url item added alongside the shape item.
