@@ -60,8 +60,9 @@ public class PagerAdapterTest {
         adapter.setItems(items)
         observer.reset()
 
-        adapter.setItems(listOf(page0, page1))
+        val changed = adapter.setItems(listOf(page0, page1))
 
+        assertFalse("Identical list should report no change", changed)
         assertFalse("Identical list should emit no events", observer.hasAnyEvent)
         assertEquals(items, adapter.currentItems())
     }
@@ -74,8 +75,9 @@ public class PagerAdapterTest {
         adapter.setItems(listOf(page0))
         observer.reset()
 
-        adapter.setItems(listOf(page0, page1))
+        val changed = adapter.setItems(listOf(page0, page1))
 
+        assertTrue("A new page should report a change", changed)
         assertFalse("Should not trigger a full dataset reset", observer.fullChangeCount > 0)
         assertTrue("New tail page should be inserted", observer.insertedPositions.contains(1))
         assertFalse("Existing page 0 must not be touched", observer.changedPositions.contains(0))
