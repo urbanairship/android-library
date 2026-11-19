@@ -6,6 +6,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import app.cash.turbine.test
 import com.urbanairship.preferences.PreferenceStore
+import com.urbanairship.preferences.SyncPrefKey
 import com.urbanairship.TestClock
 import com.urbanairship.audience.AudienceOverrides
 import com.urbanairship.audience.AudienceOverridesProvider
@@ -1757,4 +1758,85 @@ public class ContactManagerTest {
         assertEquals(false, contactManager.performNextOperation())
     }
 
+    @Test
+    public fun testOperationsSurviveRestart(): TestResult = runTest {
+        val tags = listOf(TagGroupsMutation.newAddTagsMutation("some group", setOf("some tag")))
+        val address = "some address"
+        val options = OpenChannelRegistrationOptions.options("some platform")
+
+        contactManager.addOperation(ContactOperation.Identify("some named user id"))
+        contactManager.addOperation(ContactOperation.Update(tags = tags))
+        contactManager.addOperation(ContactOperation.RegisterOpen(address, options))
+
+        val restarted = newContactManager()
+        assertEquals("some named user id", restarted.namedUserId)
+
+        coEvery { mockApiClient.resolve("some channel id", null, null) } returns RequestResult(
+            status = 200, value = anonIdentityResult, body = null, headers = emptyMap()
+        )
+        coEvery {
+            mockApiClient.identify("some channel id", any(), "some named user id", any())
+        } returns RequestResult(
+            status = 200, value = nonAnonIdentifyResult, body = null, headers = emptyMap()
+        )
+        coEvery { mockApiClient.update(any(), any(), any(), any()) } returns RequestResult(
+            status = 200, value = Unit, body = null, headers = emptyMap()
+        )
+        coEvery { mockApiClient.registerOpen(any(), any(), any(), any()) } returns RequestResult(
+            status = 200, value = "some channel", body = null, headers = emptyMap()
+        )
+
+        repeat(3) { assertTrue(restarted.performNextOperation()) }
+
+        coVerify(exactly = 1) {
+            mockApiClient.identify("some channel id", any(), "some named user id", any())
+        }
+        coVerify(exactly = 1) {
+            mockApiClient.update(
+                nonAnonIdentifyResult.contactId, TagGroupsMutation.collapseMutations(tags), any(), any()
+            )
+        }
+        coVerify(exactly = 1) {
+            mockApiClient.registerOpen(nonAnonIdentifyResult.contactId, address, options, Locale.ENGLISH)
+        }
+    }
+
+    @Test
+    public fun testUnparseableStoredOperationIsSkipped(): TestResult = runTest {
+        contactManager.addOperation(ContactOperation.Identify("first"))
+        contactManager.addOperation(ContactOperation.Identify("second"))
+
+        val stored = preferenceStore.get(operationsKey)!!.requireList().list
+        preferenceStore.put(
+            operationsKey,
+            JsonValue.wrap(listOf(stored[0], JsonValue.wrap("not an operation"), stored[1]))
+        )
+
+        assertEquals("second", newContactManager().namedUserId)
+    }
+
+    @Test
+    public fun testLegacyOperationListIsDropped(): TestResult = runTest {
+        preferenceStore.put(
+            operationsKey,
+            JsonValue.wrap(listOf(ContactOperation.Identify("legacy").toJsonValue()))
+        )
+
+        assertNull(newContactManager().namedUserId)
+    }
+
+    private val operationsKey = SyncPrefKey.json("com.urbanairship.contacts.OPERATIONS")
+
+    private fun newContactManager() = ContactManager(
+        preferenceStore,
+        mockChannel,
+        mockJobDispatcher,
+        mockApiClient,
+        mockLocaleManager,
+        mockAudienceOverridesProvider,
+        testClock,
+        testDispatcher
+    ).also {
+        it.isEnabled = true
+    }
 }

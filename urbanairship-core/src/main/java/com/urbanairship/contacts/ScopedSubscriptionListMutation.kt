@@ -119,7 +119,7 @@ public class ScopedSubscriptionListMutation internal constructor(
             return ScopedSubscriptionListMutation(
                 action = json.requireField(KEY_ACTION),
                 listId = json.requireField(KEY_LIST_ID),
-                scope = json.requireField(KEY_SCOPE),
+                scope = Scope.fromJson(json.require(KEY_SCOPE)),
                 timestamp = json.optionalField(KEY_TIMESTAMP)
             )
         }

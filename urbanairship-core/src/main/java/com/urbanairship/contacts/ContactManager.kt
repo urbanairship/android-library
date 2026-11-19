@@ -94,8 +94,8 @@ internal class ContactManager(
     private var operations: List<OperationEntry>
         get() {
             return operationLock.withLock {
-                val result = _operations ?: preferenceStore.get(OPERATIONS_KEY)?.tryParse { json ->
-                    json.requireList().map { OperationEntry(it) }
+                val result = _operations ?: preferenceStore.get(OPERATIONS_KEY)?.optList()?.mapNotNull {
+                    it.tryParse(logError = true) { json -> OperationEntry(json) }
                 } ?: emptyList()
 
                 _operations = result
@@ -189,19 +189,6 @@ internal class ContactManager(
         }
 
     init {
-        // Migrate operations -> dated operations
-        preferenceStore.get(OPERATIONS_KEY)?.let { json ->
-            if (!preferenceStore.isSet(OPERATION_ENTRIES_KEY)) {
-                val operations = json.optList()
-                    .tryParse(logError = true) { list -> list.map { ContactOperation.fromJson(it) } }
-                operations?.map { OperationEntry(clock.now(), it) }?.let {
-                    this.operations = it
-                }
-            }
-
-            preferenceStore.remove(OPERATIONS_KEY)
-        }
-
         audienceOverridesProvider.pendingContactOverridesDelegate = {
             getPendingAudienceOverrides(it)
         }
@@ -1013,8 +1000,6 @@ internal class ContactManager(
 
     companion object {
         private val OPERATIONS_KEY = SyncPrefKey.json("com.urbanairship.contacts.OPERATIONS")
-        private val OPERATION_ENTRIES_KEY = SyncPrefKey.string("com.urbanairship.contacts.OPERATION_ENTRIES")
-
         private val ANON_CONTACT_DATA_KEY = SyncPrefKey.jsonSerializable(
             name = "com.urbanairship.contacts.ANON_CONTACT_DATA_KEY",
             fromJson = AnonContactData::fromJson
