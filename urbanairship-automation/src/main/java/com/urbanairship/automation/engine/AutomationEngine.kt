@@ -23,14 +23,19 @@ import com.urbanairship.iam.InAppMessage
 import com.urbanairship.util.Clock
 import com.urbanairship.util.TaskSleeper
 import com.urbanairship.util.minus
+import java.time.Instant
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -42,6 +47,11 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 import org.jetbrains.annotations.VisibleForTesting
 
+/**
+ * The suspending calls throw when the schedule store fails, instead of returning empty or
+ * partial results, so a caller never acts on data that was not read or written. A caller that
+ * records work as done (remote-data sync) skips that on a throw and retries later.
+ */
 internal interface AutomationEngineInterface {
     fun setEnginePaused(paused: Boolean)
     fun setExecutionPaused(paused: Boolean)
@@ -91,6 +101,9 @@ internal class AutomationEngine(
             AutomationScheduleState.PREPARED,
             AutomationScheduleState.TRIGGERED
         )
+
+        /** Shortest waits between attempts of a step that failed on storage; each is stretched to the store's fail-fast interval when that is longer. */
+        val STORAGE_RETRY_DELAYS = listOf(1.seconds, 5.seconds, 15.seconds)
     }
     enum class ScheduleRestoreState {
         IDLE,
@@ -99,7 +112,12 @@ internal class AutomationEngine(
     }
 
     private val supervisorJob = SupervisorJob()
-    private val scope = CoroutineScope(dispatcher + supervisorJob)
+
+    // A task that still fails on storage after its retries is abandoned; the next launch restores what it left.
+    private val failureHandler = CoroutineExceptionHandler { _, e ->
+        UALog.e(e) { "Automation engine task failed" }
+    }
+    private val scope = CoroutineScope(dispatcher + supervisorJob + failureHandler)
 
     private var isPaused = MutableStateFlow(false)
     private var isExecutionPaused = MutableStateFlow(false)
@@ -130,8 +148,9 @@ internal class AutomationEngine(
         restoreState.value = ScheduleRestoreState.IN_PROGRESS
 
         scope.launch {
-            automationStoreMigrator.migrateData()
-            restoreSchedules()
+            tolerateFailure("migrate stored automations") { automationStoreMigrator.migrateData() }
+            tolerateFailure("restore schedules") { restoreSchedules() }
+            // Every public call waits for RESTORED, so it must be reached even when storage fails.
             restoreState.value = ScheduleRestoreState.RESTORED
 
             if (!isActive) { return@launch }
@@ -144,10 +163,11 @@ internal class AutomationEngine(
                 }
             }
 
+            // Collectors catch per item: a throw would end the collector, and with it the engine.
             launch {
                 eventsFeed.feed.collect {
                     if (isActive) {
-                        triggerProcessor.processEvent(it)
+                        tolerateFailure("process automation event") { triggerProcessor.processEvent(it) }
                     }
                     eventsHistory.add(it)
                 }
@@ -166,7 +186,7 @@ internal class AutomationEngine(
             launch {
                 pendingExecution.collect {
                     UALog.d { "Processing pending execution queue update ${it.map { it.scheduleId }}" }
-                    processNextPendingExecution()
+                    tolerateFailure("process pending executions") { processNextPendingExecution() }
                 }
             }
         }
@@ -199,6 +219,63 @@ internal class AutomationEngine(
         job.join()
         preprocessingDelayJobs.remove(job)
         return@withContext job.isCompleted
+    }
+
+    private suspend fun tolerateFailure(description: String, block: suspend () -> Unit) {
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            UALog.e(e) { "Failed to $description" }
+        }
+    }
+
+    /**
+     * Runs [block], running it again after each of [STORAGE_RETRY_DELAYS] while it fails on storage.
+     *
+     * A wait is stretched to the fail-fast interval the store reports when that is longer, so an
+     * attempt does not land inside it. A retry reruns the whole block, so it must be safe to repeat.
+     *
+     * @param description What the block does, for the log.
+     * @param block The step to run.
+     * @return The block's result.
+     */
+    private suspend fun <T> retryingStorageFailures(description: String, block: suspend () -> T): T {
+        for (wait in STORAGE_RETRY_DELAYS) {
+            try {
+                return block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Anything else would fail the same way again, only later.
+                if (!e.isStorageFailure()) throw e
+                val retryIn = maxOf(wait, e.storeUnavailableFor())
+                UALog.w(e) { "Failed to $description, retrying in $retryIn" }
+                delay(retryIn)
+            }
+        }
+        return block()
+    }
+
+    /**
+     * Runs [block] now and, if it fails on storage, retries it in a background task.
+     *
+     * For steps the caller must not wait on, such as one schedule's part of the restore.
+     *
+     * @param description What the block does, for the log.
+     * @param block The step to run; a retry reruns all of it, so it must be safe to repeat.
+     */
+    private suspend fun runOrRetryInBackground(description: String, block: suspend () -> Unit) {
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!e.isStorageFailure()) throw e
+            UALog.w(e) { "Failed to $description, retrying in the background" }
+            scope.launch { retryingStorageFailures(description, block) }
+        }
     }
 
     private suspend fun waitForScheduleRestore() {
@@ -368,43 +445,69 @@ internal class AutomationEngine(
         return result
     }
 
+    /**
+     * Applies a trigger result to its schedule.
+     *
+     * A storage failure is retried in the background, since dropping it would lose a one-time
+     * trigger such as app init. Only the limit read and the state write can fail, and both are safe
+     * to repeat. A retry keeps the result's original date, is dropped while the engine is paused,
+     * and starts a task only if this result moved the schedule to TRIGGERED, in this attempt or in
+     * an earlier one whose write landed although it threw: retries for several firings wake
+     * together and would otherwise prepare the schedule concurrently.
+     *
+     * @param result The trigger result to apply.
+     */
     private suspend fun processTriggerResult(result: TriggerResult) {
         val date = clock.now()
+        var attempts = 0
+        var writtenSessionId: String? = null
 
         try {
-            when(result.triggerExecutionType) {
-                TriggerExecutionType.DELAY_CANCELLATION -> {
-                    val isOverLimit = isOverLimit(result.scheduleId)
-                    val data = updateState(result.scheduleId) {
-                        it.executionCancelled(date, isOverLimit)
+            runOrRetryInBackground("process trigger result for ${result.scheduleId}") {
+                val isRetry = attempts++ > 0
+                // The trigger processor drops results while paused; a retry does the same.
+                if (isRetry && isPaused.value) return@runOrRetryInBackground
+
+                when(result.triggerExecutionType) {
+                    TriggerExecutionType.DELAY_CANCELLATION -> {
+                        val isOverLimit = isOverLimit(result.scheduleId)
+                        val data = updateState(result.scheduleId) {
+                            it.executionCancelled(date, isOverLimit)
+                        }
+                        data?.let { preparer.cancelled(it.schedule) }
                     }
-                    data?.let { preparer.cancelled(it.schedule) }
-                }
-                TriggerExecutionType.EXECUTION -> {
-                    // `triggered` is a no-op unless the schedule is idle, so capture
-                    // whether this call is the one that moved it into TRIGGERED. A
-                    // redundant trigger result leaves the state alone and records nothing.
-                    var didTrigger = false
-                    val isOverLimit = isOverLimit(result.scheduleId)
-                    val updated = updateState(result.scheduleId) { data ->
-                        val wasIdle = data.scheduleState == AutomationScheduleState.IDLE
-                        data.triggered(result.triggerInfo, date, isOverLimit).also {
-                            didTrigger = wasIdle &&
-                                    it.scheduleState == AutomationScheduleState.TRIGGERED
+                    TriggerExecutionType.EXECUTION -> {
+                        // `triggered` is a no-op unless the schedule is idle, so capture
+                        // whether this call is the one that moved it into TRIGGERED. A
+                        // redundant trigger result leaves the state alone and records nothing.
+                        var didTrigger = false
+                        val isOverLimit = isOverLimit(result.scheduleId)
+                        val updated = updateState(result.scheduleId) { data ->
+                            val wasIdle = data.scheduleState == AutomationScheduleState.IDLE
+                            data.triggered(result.triggerInfo, date, isOverLimit).also {
+                                // A write can land even though it throws, so a retry also owns the session an earlier attempt wrote.
+                                didTrigger = it.scheduleState == AutomationScheduleState.TRIGGERED &&
+                                        (wasIdle || it.triggerSessionId == writtenSessionId)
+                                if (didTrigger) writtenSessionId = it.triggerSessionId
+                            }
+                        }
+
+                        if (didTrigger && updated != null) {
+                            ledger.recordTriggered(
+                                scheduleId = updated.schedule.identifier,
+                                sharedIds = updated.schedule.ledgerSharedIds,
+                                triggerId = result.triggerInfo.triggerId,
+                                variantAudienceId = updated.schedule.ledgerVariantAudienceId
+                            )
+                        }
+                        if (didTrigger || !isRetry) {
+                            startTaskToProcessTriggeredSchedule(result.scheduleId)
                         }
                     }
-
-                    if (didTrigger && updated != null) {
-                        ledger.recordTriggered(
-                            scheduleId = updated.schedule.identifier,
-                            sharedIds = updated.schedule.ledgerSharedIds,
-                            triggerId = result.triggerInfo.triggerId,
-                            variantAudienceId = updated.schedule.ledgerVariantAudienceId
-                        )
-                    }
-                    startTaskToProcessTriggeredSchedule(result.scheduleId)
                 }
             }
+        } catch (ex: CancellationException) {
+            throw ex
         } catch (ex: Exception) {
             UALog.e(ex) { "Failed to process trigger result $result" }
         }
@@ -413,55 +516,21 @@ internal class AutomationEngine(
     private suspend fun restoreSchedules() {
         val now = clock.now()
 
-        val schedules = store
-            .getSchedules()
-            .sortedWith(AutomationScheduleData.Comparator(now))
-
-        // Restore triggers
-        triggerProcessor.restoreSchedules(schedules)
+        // Only the load is retried as a whole: each schedule's steps below retry their own writes.
+        // Without it no stored trigger is armed this session, since remote-data sync skips unchanged data.
+        val schedules = retryingStorageFailures("load schedules") {
+            store
+                .getSchedules()
+                .sortedWith(AutomationScheduleData.Comparator(now))
+                .also { triggerProcessor.restoreSchedules(it) }
+        }
 
         // Handle interrupted
         schedules.filter {
             it.isInState(INTERRUPTIBLE_STATES)
         }.forEach { data ->
-            val updated: AutomationScheduleData?
-            val preparedInfo = data.preparedScheduleInfo
-            if (data.scheduleState == AutomationScheduleState.EXECUTING && preparedInfo != null) {
-                val behavior = executor.interrupted(data.schedule, preparedInfo)
-                val retry = behavior == InterruptedBehavior.RETRY
-
-                if (!retry) {
-                    // The schedule executed - it was displaying or running actions
-                    // when the app went away - so it consumed budget. Record the
-                    // outcome unless the executor already got to, then read the
-                    // ledger with it counted.
-                    ledger.recordExecutionIfNoneSince(
-                        scheduleId = data.schedule.identifier,
-                        sharedIds = preparedInfo.ledgerSharedIds,
-                        triggerId = preparedInfo.triggerId,
-                        variantAudienceId = preparedInfo.variantAudienceId,
-                        result = LedgerExecutionResult.SUCCEEDED,
-                        cancel = false,
-                        since = data.scheduleStateChangeDate
-                    )
-                }
-
-                val isOverLimit = isOverLimit(data.schedule)
-                updated = updateState(data.schedule.identifier) {
-                    it.executionInterrupted(now, retry = retry, isOverLimit = isOverLimit)
-                }
-                if (updated?.scheduleState == AutomationScheduleState.PAUSED) {
-                    handleInterval(updated.schedule.interval ?: Duration.ZERO, data.schedule.identifier)
-                }
-            } else {
-                val isOverLimit = isOverLimit(data.schedule)
-                updated = updateState(data.schedule.identifier) {
-                    it.prepareInterrupted(now, isOverLimit)
-                }
-            }
-
-            if (updated?.scheduleState == AutomationScheduleState.TRIGGERED) {
-                startTaskToProcessTriggeredSchedule(updated.schedule.identifier)
+            tolerateFailure("restore interrupted schedule ${data.schedule.identifier}") {
+                restoreInterrupted(data, now)
             }
         }
 
@@ -480,21 +549,125 @@ internal class AutomationEngine(
             .map { it.schedule.identifier }
 
         if (toDelete.isNotEmpty()) {
-            store.deleteSchedules(toDelete)
-            triggerProcessor.cancel(toDelete)
+            tolerateFailure("delete finished schedules") {
+                store.deleteSchedules(toDelete)
+                triggerProcessor.cancel(toDelete)
+            }
         }
     }
 
-    private suspend fun startTaskToProcessTriggeredSchedule(scheduleId: String) {
+    /**
+     * Settles a schedule the last session left TRIGGERED, PREPARED or EXECUTING.
+     *
+     * The executor is told about an interrupted execution once; only the steps after it are
+     * retried (the ledger record skips an execution already recorded), so the interruption is not
+     * reported twice.
+     *
+     * @param data The schedule as loaded at restore.
+     * @param now The restore time, used for the state change.
+     */
+    private suspend fun restoreInterrupted(data: AutomationScheduleData, now: Instant) {
+        val scheduleId = data.schedule.identifier
+        val preparedInfo = data.preparedScheduleInfo
+
+        if (data.scheduleState == AutomationScheduleState.EXECUTING && preparedInfo != null) {
+            val behavior = executor.interrupted(data.schedule, preparedInfo)
+            val retry = behavior == InterruptedBehavior.RETRY
+
+            runOrRetryInBackground("restore interrupted execution of $scheduleId") {
+                if (!retry) {
+                    // The schedule executed - it was displaying or running actions
+                    // when the app went away - so it consumed budget. Record the
+                    // outcome unless the executor already got to, then read the
+                    // ledger with it counted.
+                    ledger.recordExecutionIfNoneSince(
+                        scheduleId = scheduleId,
+                        sharedIds = preparedInfo.ledgerSharedIds,
+                        triggerId = preparedInfo.triggerId,
+                        variantAudienceId = preparedInfo.variantAudienceId,
+                        result = LedgerExecutionResult.SUCCEEDED,
+                        cancel = false,
+                        since = data.scheduleStateChangeDate
+                    )
+                }
+
+                val isOverLimit = isOverLimit(data.schedule)
+                val updated = updateState(scheduleId) {
+                    it.executionInterrupted(now, retry = retry, isOverLimit = isOverLimit)
+                }
+                when (updated?.scheduleState) {
+                    AutomationScheduleState.PAUSED ->
+                        handleInterval(updated.schedule.interval ?: Duration.ZERO, scheduleId)
+                    AutomationScheduleState.TRIGGERED ->
+                        startTaskToProcessTriggeredSchedule(scheduleId)
+                    else -> {}
+                }
+            }
+        } else {
+            runOrRetryInBackground("restore interrupted preparation of $scheduleId") {
+                val isOverLimit = isOverLimit(data.schedule)
+                val updated = updateState(scheduleId) { it.prepareInterrupted(now, isOverLimit) }
+                if (updated?.scheduleState == AutomationScheduleState.TRIGGERED) {
+                    startTaskToProcessTriggeredSchedule(scheduleId)
+                }
+            }
+        }
+    }
+
+    /**
+     * Starts a task that prepares a TRIGGERED schedule and queues it for execution.
+     *
+     * The task retries storage failures. Once it has taken the schedule, a retry first sends it
+     * back to TRIGGERED, since a failed attempt can leave it PREPARED with nothing queued.
+     *
+     * @param scheduleId The schedule to process.
+     * @param resumePrepared Whether the caller is handing back a PREPARED schedule it could not run.
+     */
+    private suspend fun startTaskToProcessTriggeredSchedule(
+        scheduleId: String,
+        resumePrepared: Boolean = false
+    ) {
         scope.launch {
             UALog.v { "Processing triggered schedule $scheduleId" }
-            processTriggeredSchedule(scheduleId)
+            var owned = resumePrepared
+            retryingStorageFailures("process triggered schedule $scheduleId") {
+                if (owned) resetPreparation(scheduleId)
+                processTriggeredSchedule(scheduleId) { owned = true }
+            }
         }
         // Give the task above a chance to run
         yield()
     }
 
-    private suspend fun processTriggeredSchedule(scheduleId: String) {
+    /**
+     * Sends a PREPARED schedule back to TRIGGERED, or finishes it when it is over its limit or expired.
+     *
+     * A schedule this finishes is reported to the preparer as cancelled, so it can release what the
+     * earlier prepare held.
+     *
+     * @param scheduleId The schedule to reset.
+     */
+    private suspend fun resetPreparation(scheduleId: String) {
+        val isOverLimit = isOverLimit(scheduleId)
+        var finishedHere = false
+        val updated = updateState(scheduleId) {
+            val wasInterruptible = it.isInState(
+                listOf(AutomationScheduleState.PREPARED, AutomationScheduleState.TRIGGERED)
+            )
+            it.prepareInterrupted(clock.now(), isOverLimit).also { result ->
+                finishedHere = wasInterruptible && result.scheduleState == AutomationScheduleState.FINISHED
+            }
+        }
+        if (finishedHere && updated != null) preparer.cancelled(updated.schedule)
+    }
+
+    /**
+     * Prepares a TRIGGERED schedule and queues it for execution.
+     *
+     * @param scheduleId The schedule to process.
+     * @param onOwned Called once the schedule is confirmed TRIGGERED and this call goes on to prepare it.
+     */
+    private suspend fun processTriggeredSchedule(scheduleId: String, onOwned: () -> Unit) {
         // Check if we are paused
         if (isExecutionPaused.value) {
             // Wait for it to be resumed
@@ -511,15 +684,16 @@ internal class AutomationEngine(
             UALog.v { "Aborting processing schedule $data, no longer triggered." }
             return
         }
+        onOwned()
 
         if (!preprocessDelay(data)) {
             UALog.v {"Preprocessing delay interrupted $data, retrying" }
-            processTriggeredSchedule(scheduleId)
+            processTriggeredSchedule(scheduleId, onOwned)
         }
 
         if (store.getSchedule(scheduleId) != data) {
             UALog.v {"Trigger data has changed since preprocessing, retrying $scheduleId" }
-            processTriggeredSchedule(scheduleId)
+            processTriggeredSchedule(scheduleId, onOwned)
             return
         }
 
@@ -570,12 +744,14 @@ internal class AutomationEngine(
         scope.launch {
             withContext(Dispatchers.Main) {
                 jobRan.update { true }
-                val isReady = checkStillValid(next) &&
-                        delayProcessor.areConditionsMet(next.schedule.schedule.delay)
+                val isReady = handBackOnStorageFailure(next) {
+                    checkStillValid(next) &&
+                            delayProcessor.areConditionsMet(next.schedule.schedule.delay)
+                } ?: return@withContext
 
                 if (!isReady) {
                     UALog.v { "Schedule no loner ready for execution ${next.schedule}" }
-                    processPrepared(next)
+                    handBackOnStorageFailure(next) { processPrepared(next) }
                 } else {
                     UALog.v { "Attempting to execute ${next.schedule}" }
 
@@ -591,6 +767,30 @@ internal class AutomationEngine(
         }
 
         jobRan.first { it }
+    }
+
+    /**
+     * Runs a pre-execution step for [prepared], sending the schedule back to be prepared again if
+     * the step fails on storage.
+     *
+     * The schedule has already left the pending queue, so without the hand-back it would stay
+     * PREPARED for the rest of the session.
+     *
+     * @param prepared The schedule taken off the pending queue.
+     * @param step The step to run; it must not start the execution.
+     * @return The step's result, or null when the schedule was handed back.
+     */
+    private suspend fun <T> handBackOnStorageFailure(prepared: PreparedData, step: suspend () -> T): T? {
+        return try {
+            step()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!e.isStorageFailure()) throw e
+            UALog.w(e) { "Failed to check ${prepared.scheduleId} before execution, preparing it again" }
+            startTaskToProcessTriggeredSchedule(prepared.scheduleId, resumePrepared = true)
+            null
+        }
     }
 
     private suspend fun checkStillValid(prepared: PreparedData): Boolean {
@@ -642,6 +842,35 @@ internal class AutomationEngine(
         )
         UALog.v { "Preparing schedule $data result: $result" }
 
+        return try {
+            retryingStorageFailures("save prepare result for ${data.schedule.identifier}") {
+                savePrepareResult(data, result)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!e.isStorageFailure()) throw e
+            // Rethrowing would let the task's retry prepare again; it stays TRIGGERED for the next launch.
+            UALog.e(e) { "Failed to save prepare result for ${data.schedule.identifier}" }
+            if (result is SchedulePrepareResult.Prepared) preparer.cancelled(data.schedule)
+            null
+        }
+    }
+
+    /**
+     * Applies a prepare result to the stored schedule.
+     *
+     * Safe to repeat: the transition applies only while the schedule is TRIGGERED, so a retry
+     * after a write that landed leaves it as it is.
+     *
+     * @param data The schedule as it was when prepare started.
+     * @param result What prepare returned.
+     * @return The prepared schedule to queue, or null when there is nothing to execute.
+     */
+    private suspend fun savePrepareResult(
+        data: AutomationScheduleData,
+        result: SchedulePrepareResult
+    ): PreparedData? {
         // Read the ledger after prepare so a penalizing audience miss, whose
         // `audience_miss` event is recorded during prepare, is already counted.
         // Only the transitions below consult it, so skip the read otherwise.
@@ -727,10 +956,15 @@ internal class AutomationEngine(
         // an uncontended group this looks like one read too many. It is not:
         // this one drops an already-spent schedule without first queueing
         // behind a sibling's whole display.
-        if (sharedIds.isNotEmpty() && isOverLimit(data.schedule)) {
-            UALog.v { "Ledger group spent since prepare, skipping $scheduleID" }
-            skipOverLimit(data)
-            return true
+        if (sharedIds.isNotEmpty()) {
+            val isSpent = handBackOnStorageFailure(PreparedData(data, preparedSchedule)) {
+                isOverLimit(data.schedule)
+            } ?: return true
+            if (isSpent) {
+                UALog.v { "Ledger group spent since prepare, skipping $scheduleID" }
+                skipOverLimit(data)
+                return true
+            }
         }
 
         if (sharedIds.isEmpty()) {
@@ -830,7 +1064,10 @@ internal class AutomationEngine(
         // the drain runs microseconds before dispatching. Waiting on the groups
         // makes that gap unbounded, long enough for a remote-data refresh to
         // remove or replace the campaign.
-        if (!checkStillValid(PreparedData(data, preparedSchedule))) {
+        val prepared = PreparedData(data, preparedSchedule)
+        val isValid = handBackOnStorageFailure(prepared) { checkStillValid(prepared) }
+            ?: return AttemptOutcome.Settled(handled = true)
+        if (!isValid) {
             UALog.v { "No longer valid after waiting on groups $groupIds: $scheduleID" }
             // Invalidated without consulting the limit. The snapshot is stale,
             // and its `shared_ids` may name groups this schedule has since
@@ -843,7 +1080,9 @@ internal class AutomationEngine(
         }
 
         // Whoever held the groups has recorded by now, so the ledger can answer.
-        if (isOverLimit(data.schedule)) {
+        val isSpent = handBackOnStorageFailure(prepared) { isOverLimit(data.schedule) }
+            ?: return AttemptOutcome.Settled(handled = true)
+        if (isSpent) {
             UALog.v { "Ledger groups $groupIds spent while waiting, skipping $scheduleID" }
             skipOverLimit(data)
             return AttemptOutcome.Settled(handled = true)
@@ -947,8 +1186,9 @@ internal class AutomationEngine(
         isOverLimit: Boolean
     ): Boolean {
         val scheduleID = data.schedule.identifier
-        val updated =
+        val updated = retryingStorageFailures("invalidate $scheduleID") {
             updateState(scheduleID) { it.executionInvalidated(clock.now(), isOverLimit) }
+        }
 
         if (updated?.scheduleState == AutomationScheduleState.TRIGGERED) {
             startTaskToProcessTriggeredSchedule(scheduleID)
@@ -960,8 +1200,10 @@ internal class AutomationEngine(
 
     /** Finishes a schedule whose pooled budget is already spent. */
     private suspend fun skipOverLimit(data: AutomationScheduleData) {
-        updateState(data.schedule.identifier) {
-            it.executionSkipped(clock.now(), isOverLimit = true)
+        retryingStorageFailures("skip ${data.schedule.identifier}") {
+            updateState(data.schedule.identifier) {
+                it.executionSkipped(clock.now(), isOverLimit = true)
+            }
         }
         preparer.cancelled(data.schedule)
     }
@@ -998,17 +1240,23 @@ internal class AutomationEngine(
 
         return when (result) {
             ScheduleExecuteResult.CANCEL -> {
-                store.deleteSchedules(listOf(scheduleID))
-                triggerProcessor.cancel(listOf(scheduleID))
+                retryingStorageFailures("delete cancelled $scheduleID") {
+                    store.deleteSchedules(listOf(scheduleID))
+                    triggerProcessor.cancel(listOf(scheduleID))
+                }
                 AttemptOutcome.Settled(handled = true)
             }
 
             ScheduleExecuteResult.FINISHED -> {
-                // The execution ledger event is recorded during `execute`, so the
-                // read here counts it when deciding whether the limit is hit.
-                val isOverLimit = isOverLimit(data.schedule)
-                val update =
-                    updateState(scheduleID) { it.finishedExecuting(clock.now(), isOverLimit) }
+                val update = retryingStorageFailures("finish executing $scheduleID") {
+                    // The execution ledger event is recorded during `execute`, so the
+                    // read here counts it when deciding whether the limit is hit.
+                    val isOverLimit = isOverLimit(data.schedule)
+                    // `executing` is a no-op once the EXECUTING write landed and covers the case where it failed.
+                    updateState(scheduleID) {
+                        it.executing(clock.now()).finishedExecuting(clock.now(), isOverLimit)
+                    }
+                }
                 if (update?.scheduleState == AutomationScheduleState.PAUSED) {
                     handleInterval(update.schedule.interval ?: Duration.ZERO, scheduleID)
                 }
@@ -1027,8 +1275,12 @@ internal class AutomationEngine(
         val scheduleID = data.schedule.identifier
 
         return when (verdict) {
-            NotReadyVerdict.INVALIDATED ->
-                invalidateExecution(data, isOverLimit(data.schedule))
+            NotReadyVerdict.INVALIDATED -> {
+                val isOverLimit = retryingStorageFailures("read limit of $scheduleID") {
+                    isOverLimit(data.schedule)
+                }
+                invalidateExecution(data, isOverLimit)
+            }
 
             NotReadyVerdict.WAIT_FOR_CONDITIONS -> {
                 this.scheduleConditionsChangedNotifier.wait()
@@ -1036,8 +1288,10 @@ internal class AutomationEngine(
             }
 
             NotReadyVerdict.SKIP -> {
-                val isOverLimit = isOverLimit(data.schedule)
-                updateState(scheduleID) { it.executionSkipped(clock.now(), isOverLimit) }
+                retryingStorageFailures("skip $scheduleID") {
+                    val isOverLimit = isOverLimit(data.schedule)
+                    updateState(scheduleID) { it.executionSkipped(clock.now(), isOverLimit) }
+                }
                 preparer.cancelled(data.schedule)
                 true
             }
@@ -1070,8 +1324,11 @@ internal class AutomationEngine(
         UALog.v { "handleInterval(interval: $interval, scheduleID: $scheduleID)" }
         scope.launch {
             sleeper.sleep(interval)
-            updateState(scheduleID) {
-                it.idle(clock.now())
+            retryingStorageFailures("end interval of $scheduleID") {
+                // `idle` applies in any state, so without the check it would undo a stop or a later trigger.
+                updateState(scheduleID) {
+                    if (it.scheduleState == AutomationScheduleState.PAUSED) it.idle(clock.now()) else it
+                }
             }
         }
     }

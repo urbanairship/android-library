@@ -22,6 +22,7 @@ import com.urbanairship.push.PushManager
 import com.urbanairship.util.Clock
 import com.urbanairship.util.minus
 import com.urbanairship.util.plus
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineDispatcher
@@ -86,14 +87,21 @@ internal class LegacyInAppMessaging(
     init {
         scope.launch {
             updates.collect {update ->
-                when(update) {
-                    is LegacyInAppMessageUpdate.DirectOpen -> {
-                        processDirectOpen(update.sendId)
-                    }
+                // A throw would end this collector, and with it every later legacy message.
+                try {
+                    when(update) {
+                        is LegacyInAppMessageUpdate.DirectOpen -> {
+                            processDirectOpen(update.sendId)
+                        }
 
-                    is LegacyInAppMessageUpdate.NewMessage -> {
-                        processNewMessage(update.message)
+                        is LegacyInAppMessageUpdate.NewMessage -> {
+                            processNewMessage(update.message)
+                        }
                     }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    UALog.e(e) { "Failed to process legacy in-app message update $update" }
                 }
             }
         }

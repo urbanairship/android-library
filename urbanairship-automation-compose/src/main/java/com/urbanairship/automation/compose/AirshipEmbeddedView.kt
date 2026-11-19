@@ -3,7 +3,6 @@
 package com.urbanairship.automation.compose
 
 import android.view.Gravity
-import android.widget.FrameLayout
 import android.widget.FrameLayout.LayoutParams
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
@@ -22,7 +21,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalInspectionMode
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.updateLayoutParams
 import com.urbanairship.UALog
 import com.urbanairship.android.layout.ui.EmbeddedLayout
@@ -255,15 +253,12 @@ internal fun EmbeddedViewWrapper(
         }
     }
 
-    AndroidView(
-        factory = { viewContext ->
-            FrameLayout(viewContext).apply {
-                layoutParams = LayoutParams(width.spec, height.spec)
-            }.also {
-                UALog.v { "Create embedded layout for id: \"$embeddedId\", instance: \"${embeddedLayout.viewInstanceId}\"" }
-            }
+    FocusFollowingFrame(
+        onCreate = { frame ->
+            frame.layoutParams = LayoutParams(width.spec, height.spec)
+            UALog.v { "Create embedded layout for id: \"$embeddedId\", instance: \"${embeddedLayout.viewInstanceId}\"" }
         },
-        update = { frame ->
+        onUpdate = { frame ->
             view.apply {
                 // Update the layout params to pass along size changes to the
                 // child embedded view.

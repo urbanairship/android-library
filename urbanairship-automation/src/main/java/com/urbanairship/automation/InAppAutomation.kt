@@ -61,6 +61,7 @@ internal constructor(
     /**
      * Creates the provided schedules or updates them if they already exist.
      * @param schedules: The schedules to create or update.
+     * @throws android.database.SQLException When the automation store fails.
      */
     public suspend fun upsertSchedules(schedules: List<AutomationSchedule>) {
         engine.upsertSchedules(schedules)
@@ -69,6 +70,7 @@ internal constructor(
     /**
      * Cancels an in-app automation via its schedule identifier.
      * @param identifier: The schedule identifier to cancel.
+     * @throws android.database.SQLException When the automation store fails.
      */
     public suspend fun cancelSchedule(identifier: String) {
         engine.cancelSchedules(listOf(identifier))
@@ -77,6 +79,7 @@ internal constructor(
     /**
      * Cancels multiple in-app automations via their schedule identifiers.
      * @param identifiers: The schedule identifiers to cancel.
+     * @throws android.database.SQLException When the automation store fails.
      */
     public suspend fun cancelSchedules(identifiers: List<String>) {
         engine.cancelSchedules(identifiers)
@@ -85,6 +88,7 @@ internal constructor(
     /**
      * Cancels multiple in-app automations via their group.
      * @param group: The group to cancel.
+     * @throws android.database.SQLException When the automation store fails.
      */
     public suspend fun cancelSchedules(group: String) {
         engine.cancelSchedules(group)
@@ -98,6 +102,7 @@ internal constructor(
      * Gets the in-app automation with the provided schedule identifier.
      * @param identifier: The schedule identifier.
      * @return The in-app automation corresponding to the provided schedule identifier.
+     * @throws android.database.SQLException When the automation store can't be read.
      */
     public suspend fun getSchedules(identifier: String): AutomationSchedule? {
         return engine.getSchedule(identifier)
@@ -107,6 +112,7 @@ internal constructor(
      * Gets the in-app automation with the provided group.
      * @param group: The group to get.
      * @return The in-app automation corresponding to the provided group.
+     * @throws android.database.SQLException When the automation store can't be read.
      */
     public suspend fun getSchedulesForGroup(group: String): List<AutomationSchedule> {
         return engine.getSchedules(group)

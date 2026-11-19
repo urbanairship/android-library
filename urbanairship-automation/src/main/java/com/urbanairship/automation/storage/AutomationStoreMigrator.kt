@@ -26,19 +26,36 @@ import com.urbanairship.util.Clock
 import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration.Companion.milliseconds
 
 internal class AutomationStoreMigrator(
-    private val legacyDatabase: AutomationDatabase,
+    private val legacySource: LegacyDatabaseSource,
     private val store: AutomationStoreInterface,
     private val ledgerStore: LedgerStoreInterface,
     private val dataStore: PreferenceStore,
     private val clock: Clock = Clock.DEFAULT_CLOCK
 ) {
 
+    /**
+     * Migrates the legacy store, then backfills the ledger.
+     *
+     * The backfill runs even when the legacy pass fails, so schedules already in the current
+     * store keep their counts, but is only marked done once the legacy pass succeeds: the legacy
+     * schedules' counts must still reach the ledger when they migrate on a later launch. A failed
+     * legacy pass leaves its rows in place for that retry.
+     */
     internal suspend fun migrateData() {
-        migrateLegacyStore()
-        backfillCurrentStoreIfNeeded()
+        val legacyMigrated = try {
+            migrateLegacyStore()
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            UALog.e(e) { "Failed to migrate legacy automation schedules" }
+            false
+        }
+        backfillCurrentStoreIfNeeded(markCompleted = legacyMigrated)
     }
 
     /**
@@ -48,29 +65,22 @@ internal class AutomationStoreMigrator(
      * schedules this pass just moved.
      */
     private suspend fun migrateLegacyStore() {
-        val legacyDao = legacyDatabase.scheduleDao
+        val legacyDao = legacySource.open()?.scheduleDao ?: return
 
         val oldSchedules = legacyDao.getSchedules()
-        if (oldSchedules.isEmpty()) return
-
-        val converted = convert(oldSchedules)
-        if (converted.isNotEmpty()) {
-            val byId = converted.associateBy { it.scheduleData.schedule.identifier }
-            val ids = byId.keys.toList()
-
-            // Schedules already present in the new store indicate a prior
-            // migration whose legacy cleanup failed. Re-running the upsert
-            // would clobber whatever state they have since accumulated.
-            val shouldMigrate = store.getSchedules(ids).isEmpty()
-
-            if (shouldMigrate) {
-                store.upsertSchedules(ids) { id, _ ->
-                    requireNotNull(byId[id]).scheduleData
-                }
-                store.upsertTriggers(converted.flatMap { it.triggerData })
+        if (oldSchedules.isNotEmpty()) {
+            val converted = convert(oldSchedules)
+            if (converted.isNotEmpty()) {
+                // Skipped when an earlier launch already wrote this batch but failed to
+                // clean up the legacy rows, so state gained since is kept.
+                store.insertMigratedSchedules(
+                    schedules = converted.map { it.scheduleData },
+                    triggers = converted.flatMap { it.triggerData }
+                )
             }
+            legacyDao.deleteSchedules(oldSchedules)
         }
-        legacyDao.deleteSchedules(oldSchedules)
+        legacySource.delete()
     }
 
     /**
@@ -87,16 +97,19 @@ internal class AutomationStoreMigrator(
      *
      * The completion flag is a fast path, not the guarantee. [PreferenceStore]
      * degrades a failed write to a no-op, so the flag can silently fail to
-     * persist and this can run a second time. Skipping schedules that already
-     * hold ledger events makes that re-run harmless: it runs before the engine
-     * executes anything, so an event present here was recorded by an earlier
-     * attempt, never by an execution. The two live in separate databases and
-     * cannot be written atomically, which is why correctness rests on the
-     * events rather than on the flag.
+     * persist and this can run a second time; it also re-runs on later launches
+     * while the legacy pass keeps failing. Skipping schedules that already hold
+     * ledger events makes a re-run harmless: those were counted by an earlier
+     * backfill or have executed under the ledger since. The two live in
+     * separate databases and cannot be written atomically, which is why
+     * correctness rests on the events rather than on the flag.
      *
-     * That same ordering is why the counts captured here are purely pre-ledger.
+     * A schedule with no ledger events has never executed under the ledger, so
+     * the count captured for it is purely pre-ledger.
+     *
+     * @param markCompleted Whether to set the completion flag after a successful run.
      */
-    private suspend fun backfillCurrentStoreIfNeeded() {
+    private suspend fun backfillCurrentStoreIfNeeded(markCompleted: Boolean) {
         try {
             if (isLedgerBackfillCompleted()) return
 
@@ -107,7 +120,9 @@ internal class AutomationStoreMigrator(
             if (events.isNotEmpty()) {
                 ledgerStore.recordEvents(events)
             }
-            markLedgerBackfillCompleted()
+            if (markCompleted) {
+                markLedgerBackfillCompleted()
+            }
         } catch (ex: Exception) {
             // Leave the flag unset so the backfill is retried on the next launch.
             UALog.e(ex) { "Failed to backfill current store execution counts into ledger" }
