@@ -44,6 +44,20 @@ internal class PagerRecyclerView(
     /** Each page's own height, by position, from the last time it was measured. */
     private val pageHeights = mutableMapOf<Int, Int>()
 
+    /**
+     * The page an auto-height pager is sized for: the one being paged to, from the moment the
+     * page change starts, so the pager resizes alongside the slide rather than after it settles.
+     */
+    private var sizedFor = 0
+
+    /** Sizes the pager for [position] if it isn't already, re-measuring when it hugs its pages. */
+    private fun sizeFor(position: Int) {
+        if (position == NO_POSITION || position == sizedFor) return
+        sizedFor = position
+        // Posted: a scroll callback can arrive mid-layout, where a request would be dropped.
+        if (adapter.hugsPages) post { requestLayout() }
+    }
+
     fun refresh() {
         // Heights are kept by position, so they go when a branch puts another page there, and
         // only then: page 0 is often off screen, and nothing would measure it again.
@@ -122,6 +136,7 @@ internal class PagerRecyclerView(
         hadFocusDuringScroll = hadFocusDuringScroll || hasFocus()
         if (displayed != NO_POSITION) holdFocusDuringScroll()
 
+        sizeFor(position)
         if (animate) {
             smoothScrollToPosition(position)
         } else {
@@ -201,8 +216,11 @@ internal class PagerRecyclerView(
         if (!hugs) return
 
         measurePages(heightSpec)
-        val showing = getDisplayedItemPosition().takeIf { it != NO_POSITION } ?: previousPosition
-        val tallest = maxOf(pageHeights[0] ?: 0, pageHeights[showing] ?: 0)
+        // At rest the page showing is the one sized for; mid-change, the one being paged to.
+        if (scrollState == SCROLL_STATE_IDLE && !isInternalScroll) {
+            getDisplayedItemPosition().takeIf { it != NO_POSITION }?.let { sizedFor = it }
+        }
+        val tallest = maxOf(pageHeights[0] ?: 0, pageHeights[sizedFor] ?: 0)
         if (tallest == 0) return
         setMeasuredDimension(measuredWidth, resolveSize(tallest + paddingTop + paddingBottom, heightSpec))
     }
@@ -245,6 +263,15 @@ internal class PagerRecyclerView(
             // through a second animation of our own could only lag behind whatever curve the
             // RecyclerView's own snap actually used.
             listener?.onContentOffsetChanged(contentOffset())
+            // A swipe is sized for the page nearest the centre as it passes; Next and Back
+            // already sized for their target in `scrollTo`.
+            if (!isInternalScroll) sizeFor(getDisplayedItemPosition())
+            // The page sized for may only attach once the slide brings it in, unmeasured.
+            if (adapter.hugsPages && pageHeights[sizedFor] == null &&
+                findViewHolderForAdapterPosition(sizedFor) != null
+            ) {
+                post { requestLayout() }
+            }
         }
 
         override fun onScrollStateChanged(v: RecyclerView, state: Int) {
@@ -283,7 +310,8 @@ internal class PagerRecyclerView(
                 if (position != NO_POSITION && position != previousPosition) {
                     listener?.onScrollTo(position, isInternalScroll)
                     previousPosition = position
-                    // The height depends on the page showing; see `onMeasure`.
+                    sizeFor(position)
+                    // Settled: whatever the slide measured, measure the resting page once more.
                     if (adapter.hugsPages) requestLayout()
                 } else if (position != NO_POSITION && isInternalScroll) {
                     // Scroll ended at the same position — the programmatic scroll
