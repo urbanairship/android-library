@@ -185,6 +185,8 @@ public class MessageView @JvmOverloads constructor(
 
                 when(val content = state.content) {
                     is MessageViewState.MessageContent.Content.Html -> {
+                        // A failed body from the previous message must not mark this load failed.
+                        error = null
                         views.webView.loadMessage(state.message)
                     }
                     is MessageViewState.MessageContent.Content.Native -> {
