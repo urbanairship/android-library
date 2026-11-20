@@ -533,6 +533,83 @@ public class AsyncLayoutModelTest {
         }
 
     @Test
+    public fun successfulLoad_withPrefetchedVideo_cachesVideo(): TestResult =
+        runTest(testDispatcher) {
+            mockkStatic(FileUtils::class)
+            try {
+                every { FileUtils.downloadFile(any(), any()) } answers {
+                    (invocation.args[1] as File).apply {
+                        parentFile?.mkdirs()
+                        writeBytes(byteArrayOf(0x42))
+                    }
+                    mockk { every { isSuccess } returns true }
+                }
+
+                val videoUrl = "https://cdn.example.com/clip.mp4"
+                val info = parseAsyncInfo(asyncControllerJson())
+                session.addResponse(200, body = mediaVideoLayoutJson(videoUrl))
+                val model = newModel(info)
+                val context = RuntimeEnvironment.getApplication()
+
+                val imageCache = mockk<ImageCache>(relaxed = true)
+                val childSlot = slot<ImageCache>()
+                every { imageCache.tryAddChild(capture(childSlot)) } returns "child-1"
+                val env = mockk<ViewEnvironment>(relaxed = true) {
+                    every { imageCache() } returns imageCache
+                }
+
+                model.state.test {
+                    model.createView(context, env, null)
+                    advanceUntilIdle()
+                    skipItems(2)
+                    ensureAllEventsConsumed()
+                }
+
+                val cachedPath = childSlot.captured.get(videoUrl)?.path
+                assertTrue(cachedPath != null && File(cachedPath).isFile)
+            } finally {
+                unmockkStatic(FileUtils::class)
+            }
+        }
+
+    @Test
+    public fun successfulLoad_withPrefetchedVideoDownloadFailure_stillLoads(): TestResult =
+        runTest(testDispatcher) {
+            mockkStatic(FileUtils::class)
+            try {
+                every { FileUtils.downloadFile(any(), any()) } returns mockk {
+                    every { isSuccess } returns false
+                }
+
+                val videoUrl = "https://cdn.example.com/clip.mp4"
+                val info = parseAsyncInfo(asyncControllerJson())
+                session.addResponse(200, body = mediaVideoLayoutJson(videoUrl))
+                val model = newModel(info)
+                val context = RuntimeEnvironment.getApplication()
+
+                val imageCache = mockk<ImageCache>(relaxed = true)
+                val childSlot = slot<ImageCache>()
+                every { imageCache.tryAddChild(capture(childSlot)) } returns "child-1"
+                val env = mockk<ViewEnvironment>(relaxed = true) {
+                    every { imageCache() } returns imageCache
+                }
+
+                model.state.test {
+                    model.createView(context, env, null)
+                    advanceUntilIdle()
+                    skipItems(2)
+                    ensureAllEventsConsumed()
+                }
+
+                // Nothing was downloaded, so the player streams the video instead
+                val cachedPath = childSlot.captured.get(videoUrl)?.path
+                assertTrue(cachedPath == null || !File(cachedPath).isFile)
+            } finally {
+                unmockkStatic(FileUtils::class)
+            }
+        }
+
+    @Test
     public fun layoutFinish_clearsAsyncAssetCacheDirectory(): TestResult = runTest(testDispatcher) {
         mockkStatic(FileUtils::class)
         try {
@@ -659,6 +736,16 @@ public class AsyncLayoutModelTest {
             "url": "$imageUrl",
             "media_type": "image",
             "media_fit": "center_inside"
+        }
+    """.trimIndent()
+
+    private fun mediaVideoLayoutJson(videoUrl: String): String = """
+        {
+            "type": "media",
+            "url": "$videoUrl",
+            "media_type": "video",
+            "media_fit": "center_inside",
+            "prefetch": true
         }
     """.trimIndent()
 }
