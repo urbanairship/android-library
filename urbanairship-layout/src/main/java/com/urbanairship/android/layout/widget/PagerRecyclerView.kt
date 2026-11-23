@@ -6,6 +6,8 @@ import android.graphics.Rect
 import android.util.DisplayMetrics
 import android.view.MotionEvent
 import android.view.View
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityManager
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
@@ -45,12 +47,29 @@ internal class PagerRecyclerView(
     private var onPageActionPerformed: (AccessibilityAction) -> Unit = {}
     private val pageAccessibilityActions = PageAccessibilityActions { onPageActionPerformed(it) }
     private var actionsByPage: Map<AnyModel, List<AccessibilityAction>> = emptyMap()
+    private var isApplyingPageActions = false
+    private val pagesToReapply = mutableSetOf<View>()
+    private val reapplyPages = Runnable {
+        if (scrollState != SCROLL_STATE_IDLE) return@Runnable
+        val pages = pagesToReapply.toList()
+        pagesToReapply.clear()
+        pages.filter { it.parent === this }.forEach(::applyPageAccessibilityActions)
+    }
+
+    private val accessibilityManager =
+        context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+    private val accessibilityStateListener =
+        AccessibilityManager.AccessibilityStateChangeListener { enabled ->
+            if (enabled) applyPageAccessibilityActions()
+        }
 
     /**
      * Adds each page's actions to the views in that page that a screen reader stops on.
      *
      * Every attached page gets its own actions, not only the one showing, so a page's actions
-     * are in place before it slides into view.
+     * are in place before it slides into view. Pages are walked only while an accessibility
+     * service is on, and again only when one attaches or its content reports an accessibility
+     * change, never on layout alone.
      *
      * @param actionsByPage each page's model mapped to its actions.
      * @param onActionPerformed called with the action a screen reader runs.
@@ -68,28 +87,75 @@ internal class PagerRecyclerView(
     // Pages are attached mid-scroll, which runs no layout pass.
     override fun onChildAttachedToWindow(child: View) {
         super.onChildAttachedToWindow(child)
-        applyPageAccessibilityActions()
+        applyPageAccessibilityActions(child)
         applyEnclosingPagersAccessibilityActions()
     }
 
-    // Re-applied on layout too, as a page's content can change after the actions are set.
-    private fun applyPageAccessibilityActions() {
-        if (actionsByPage.isEmpty()) return
-        for (index in 0 until childCount) {
-            val page = getChildAt(index) ?: continue
-            val position = getChildAdapterPosition(page).takeIf { it != NO_POSITION } ?: continue
-            // Looked up by model, as positions shift when branching changes the page list.
-            val actions = actionsByPage[adapter.getItemAtPosition(position)] ?: continue
-            pageAccessibilityActions.applyTo(page, actions)
+    // Text, visibility, clickability and added views in a page report here, so a view that
+    // becomes a stop gets the actions.
+    override fun notifySubtreeAccessibilityStateChanged(child: View, source: View, changeType: Int) {
+        super.notifySubtreeAccessibilityStateChanged(child, source, changeType)
+        reapplyPageLater(child)
+    }
+
+    // A live region sends its text changes as an event and skips the subtree notification above.
+    // Other content changes arrive here on every progress tick and after any motion, so they're ignored.
+    override fun onRequestSendAccessibilityEvent(child: View, event: AccessibilityEvent): Boolean {
+        val textChanges = AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT or
+            AccessibilityEvent.CONTENT_CHANGE_TYPE_CONTENT_DESCRIPTION
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
+            event.contentChangeTypes and textChanges != 0
+        ) {
+            reapplyPageLater(child)
+        }
+        return super.onRequestSendAccessibilityEvent(child, event)
+    }
+
+    // Changes report in bursts, often during a page's own updates, so they're handled once, after.
+    // A scroll reports every page it moves, so those wait until it settles.
+    private fun reapplyPageLater(page: View) {
+        if (isApplyingPageActions || actionsByPage.isEmpty()) return
+        val isFirst = pagesToReapply.isEmpty()
+        pagesToReapply.add(page)
+        if (isFirst && scrollState == SCROLL_STATE_IDLE) post(reapplyPages)
+    }
+
+    override fun onScrollStateChanged(state: Int) {
+        super.onScrollStateChanged(state)
+        if (state == SCROLL_STATE_IDLE && pagesToReapply.isNotEmpty()) {
+            removeCallbacks(reapplyPages)
+            post(reapplyPages)
         }
     }
 
-    // A nested pager's turn lays out nothing above it, so the enclosing pagers' page actions are
-    // applied from here.
+    private fun applyPageAccessibilityActions() {
+        for (index in 0 until childCount) {
+            getChildAt(index)?.let(::applyPageAccessibilityActions)
+        }
+    }
+
+    private fun applyPageAccessibilityActions(page: View) {
+        if (actionsByPage.isEmpty() || accessibilityManager?.isEnabled != true) return
+        val position = getChildAdapterPosition(page).takeIf { it != NO_POSITION } ?: return
+        // Looked up by model, as positions shift when branching changes the page list.
+        val actions = actionsByPage[adapter.getItemAtPosition(position)] ?: return
+        // Adding an action reports an accessibility change, which would schedule this page again.
+        isApplyingPageActions = true
+        try {
+            pageAccessibilityActions.applyTo(page, actions)
+        } finally {
+            isApplyingPageActions = false
+        }
+    }
+
+    // A nested pager's new page may not report up to the enclosing pagers, so the page holding
+    // this pager in each of them is applied from here.
     private fun applyEnclosingPagersAccessibilityActions() {
+        var page: View = this
         var ancestor = parent
-        while (ancestor != null) {
-            (ancestor as? PagerRecyclerView)?.applyPageAccessibilityActions()
+        while (ancestor is View) {
+            (ancestor as? PagerRecyclerView)?.applyPageAccessibilityActions(page)
+            page = ancestor
             ancestor = ancestor.parent
         }
     }
@@ -231,7 +297,6 @@ internal class PagerRecyclerView(
         // sitting on page one, never swiped, still has a resting offset to be placed against.
         listener?.onContentOffsetChanged(contentOffset())
         focusPageAfterMissedRequest()
-        applyPageAccessibilityActions()
     }
 
     private val recyclerScrollListener: OnScrollListener = object : OnScrollListener() {
@@ -349,8 +414,16 @@ internal class PagerRecyclerView(
         descendantFocusability = FOCUS_AFTER_DESCENDANTS
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        accessibilityManager?.addAccessibilityStateChangeListener(accessibilityStateListener)
+    }
+
     override fun onDetachedFromWindow() {
         releaseFocusHold()
+        accessibilityManager?.removeAccessibilityStateChangeListener(accessibilityStateListener)
+        removeCallbacks(reapplyPages)
+        pagesToReapply.clear()
         super.onDetachedFromWindow()
     }
 

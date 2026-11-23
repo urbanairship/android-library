@@ -39,8 +39,8 @@ internal class PageAccessibilityActions(
      * Adds [actions] to each stop in [page], and removes the actions added earlier from the page's
      * views that are no longer stops.
      *
-     * Views outside [page] and actions this class didn't add are left alone. Safe to call on every
-     * layout: views that still have [actions] are skipped.
+     * Views outside [page] and actions this class didn't add are left alone. Safe to call
+     * repeatedly: views that still have [actions] are skipped, though every view's node is read.
      *
      * @param page the page's view.
      * @param actions the page's actions, or an empty list for none.

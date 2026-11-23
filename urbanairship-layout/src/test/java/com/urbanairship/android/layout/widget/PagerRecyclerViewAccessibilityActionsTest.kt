@@ -3,8 +3,13 @@ package com.urbanairship.android.layout.widget
 
 import android.app.Activity
 import android.os.Looper
+import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityManager
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -12,6 +17,7 @@ import android.widget.TextView
 import androidx.core.view.AccessibilityDelegateCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
+import androidx.recyclerview.widget.RecyclerView
 import com.urbanairship.android.layout.environment.ViewEnvironment
 import com.urbanairship.android.layout.info.AccessibilityAction
 import com.urbanairship.android.layout.model.AnyModel
@@ -24,6 +30,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -36,6 +43,12 @@ public class PagerRecyclerViewAccessibilityActionsTest {
     private val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
     private val performed = mutableListOf<AccessibilityAction>()
     private val pageModels = mutableMapOf<PagerRecyclerView, () -> List<AnyModel>>()
+    private var touchDownTime = 0L
+
+    @Before
+    public fun setUp() {
+        setAccessibilityEnabled(true)
+    }
 
     @Test
     public fun testAPagesStopsOfferItsActions() {
@@ -150,7 +163,7 @@ public class PagerRecyclerViewAccessibilityActionsTest {
     }
 
     @Test
-    public fun testActionsSetBeforeThePageIsLaidOutAreAddedOnLayout() {
+    public fun testActionsSetBeforeThePageAttachesAreAddedWhenItDoes() {
         val button = Button(activity).apply { text = "Next" }
         show(listOf(page(button))) { pager -> pager.setActions(listOf(NEXT)) }
 
@@ -165,10 +178,72 @@ public class PagerRecyclerViewAccessibilityActionsTest {
         assertTrue(actionLabels(label).isEmpty())
 
         label.text = "Shown later"
-        label.requestLayout()
         idle()
 
         assertEquals(listOf("Next page"), actionLabels(label))
+    }
+
+    @Test
+    public fun testALiveRegionThatBecomesAStopLaterGetsTheActions() {
+        val label = TextView(activity).apply {
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        val pager = show(listOf(page(label)))
+        pager.setActions(listOf(NEXT))
+        assertTrue(actionLabels(label).isEmpty())
+
+        label.text = "Shown later"
+        idle()
+
+        assertEquals(listOf("Next page"), actionLabels(label))
+    }
+
+    @Test
+    public fun testChangesDuringAScrollAreAppliedOnceItSettles() {
+        val label = TextView(activity)
+        val pager = show(listOf(page(label), page(Button(activity).apply { text = "Second" })))
+        pager.setActions(listOf(NEXT), emptyList())
+        val y = pager.height / 2f
+
+        pager.touch(MotionEvent.ACTION_DOWN, pager.width * 0.9f, y)
+        pager.touch(MotionEvent.ACTION_MOVE, pager.width * 0.7f, y)
+        pager.touch(MotionEvent.ACTION_MOVE, pager.width * 0.6f, y)
+        assertEquals(RecyclerView.SCROLL_STATE_DRAGGING, pager.scrollState)
+        label.text = "Shown mid-drag"
+        idle()
+        assertTrue(actionLabels(label).isEmpty())
+
+        pager.touch(MotionEvent.ACTION_UP, pager.width * 0.6f, y)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
+
+        assertEquals(RecyclerView.SCROLL_STATE_IDLE, pager.scrollState)
+        assertTrue(label.isAttachedToWindow)
+        assertEquals(listOf("Next page"), actionLabels(label))
+    }
+
+    @Test
+    public fun testContentChangesOtherThanTextDoNotWalkThePage() {
+        val label = NodeCountingTextView().apply { text = "Title" }
+        val progress = View(activity)
+        val pager = show(listOf(page(label, progress)))
+        pager.setActions(listOf(NEXT))
+        idle()
+        val nodesBefore = label.nodesCreated
+
+        // What a progress bar sends on each update, and what follows motion in the page.
+        listOf(
+            AccessibilityEvent.CONTENT_CHANGE_TYPE_STATE_DESCRIPTION,
+            AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE
+        ).forEach { changeType ->
+            progress.sendAccessibilityEventUnchecked(
+                AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED).apply {
+                    contentChangeTypes = changeType
+                }
+            )
+            idle()
+        }
+
+        assertEquals(nodesBefore, label.nodesCreated)
     }
 
     @Test
@@ -213,14 +288,13 @@ public class PagerRecyclerViewAccessibilityActionsTest {
     }
 
     @Test
-    public fun testAnActionRemovedElsewhereIsAddedBackOnTheNextLayout() {
+    public fun testAnActionRemovedElsewhereIsAddedBack() {
         val button = Button(activity).apply { text = "Next" }
         val pager = show(listOf(page(button)))
         pager.setActions(listOf(NEXT, CLOSE))
         val nextId = button.createAccessibilityNodeInfo().actionList.first { it.label == "Next page" }.id
 
         ViewCompat.removeAccessibilityAction(button, nextId)
-        pager.requestLayout()
         idle()
 
         assertEquals(listOf("Next page", "Close message").sorted(), actionLabels(button).sorted())
@@ -251,6 +325,59 @@ public class PagerRecyclerViewAccessibilityActionsTest {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
 
         assertEquals(listOf("Close message", "Next page"), actionLabels(innerSecond).sorted())
+    }
+
+    @Test
+    public fun testNoActionsAreAddedUntilAnAccessibilityServiceTurnsOn() {
+        setAccessibilityEnabled(false)
+        val button = Button(activity).apply { text = "Next" }
+        val pager = show(listOf(page(button)))
+        pager.setActions(listOf(NEXT))
+        assertTrue(actionLabels(button).isEmpty())
+
+        setAccessibilityEnabled(true)
+        idle()
+
+        assertEquals(listOf("Next page"), actionLabels(button))
+    }
+
+    @Test
+    public fun testALayoutAloneDoesNotWalkThePage() {
+        val label = NodeCountingTextView().apply { text = "Title" }
+        val pager = show(listOf(page(label)))
+        pager.setActions(listOf(NEXT))
+        val nodesBefore = label.nodesCreated
+
+        repeat(3) {
+            pager.requestLayout()
+            idle()
+        }
+
+        assertEquals(nodesBefore, label.nodesCreated)
+    }
+
+    private inner class NodeCountingTextView : TextView(activity) {
+        var nodesCreated = 0
+            private set
+
+        override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+            super.onInitializeAccessibilityNodeInfo(info)
+            nodesCreated++
+        }
+    }
+
+    private fun setAccessibilityEnabled(enabled: Boolean) {
+        shadowOf(activity.getSystemService(AccessibilityManager::class.java)).setEnabled(enabled)
+    }
+
+    // Spaced out in time, so a drag ends without a fling.
+    private fun View.touch(action: Int, x: Float, y: Float) {
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200))
+        val now = SystemClock.uptimeMillis()
+        if (action == MotionEvent.ACTION_DOWN) touchDownTime = now
+        val event = MotionEvent.obtain(touchDownTime, now, action, x, y, 0)
+        dispatchTouchEvent(event)
+        event.recycle()
     }
 
     private fun PagerRecyclerView.setActions(vararg perPage: List<AccessibilityAction>) {
