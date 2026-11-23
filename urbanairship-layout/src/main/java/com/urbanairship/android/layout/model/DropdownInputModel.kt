@@ -86,6 +86,17 @@ internal class DropdownInputModel(
         modelScope.launch {
             formState.formUpdates.collect { state -> listener?.setEnabled(state.isEnabled) }
         }
+
+        // Wired once for the model: view attaches repeat, and this collector outlives them.
+        if (formState.validationMode == FormValidationMode.ON_DEMAND) {
+            wireValidationActions(
+                identifier = viewInfo.identifier,
+                thomasForm = formState,
+                initialValue = selected.value?.reportingValue,
+                valueUpdates = selected.map { it?.reportingValue },
+                validatable = viewInfo
+            )
+        }
     }
 
     /**
@@ -155,16 +166,6 @@ internal class DropdownInputModel(
             viewScope.launch {
                 view.taps().collect { handleViewEvent(EventHandler.Type.TAP) }
             }
-        }
-
-        if (formState.validationMode == FormValidationMode.ON_DEMAND) {
-            wireValidationActions(
-                identifier = viewInfo.identifier,
-                thomasForm = formState,
-                initialValue = selected.value?.reportingValue,
-                valueUpdates = selected.map { it?.reportingValue },
-                validatable = viewInfo
-            )
         }
     }
 }
