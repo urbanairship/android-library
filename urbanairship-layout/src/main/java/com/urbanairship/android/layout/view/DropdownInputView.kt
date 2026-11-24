@@ -184,11 +184,7 @@ internal class DropdownInputView(
                 }
             }
         }
-        val window = PopupWindow(
-            list,
-            width,
-            minOf(rows.size, POPUP_MAX_ROWS) * LayoutUtils.dpToPx(context, POPUP_ROW_HEIGHT_DP) + 1
-        ).apply {
+        val window = PopupWindow(list, width, visibleRowsHeight(list)).apply {
             isFocusable = true
             isOutsideTouchable = true
             // A rounded surface with a soft shadow.
@@ -207,6 +203,23 @@ internal class DropdownInputView(
         }
         popup = window
         window.showAsDropDown(this, 0, LayoutUtils.dpToPx(context, 4))
+    }
+
+    /**
+     * The height of the first few rows as they lay out at the field's width, so rows that wrap or
+     * grow with the font size are not clipped. Longer lists scroll.
+     */
+    private fun visibleRowsHeight(list: ListView): Int {
+        val adapter = list.adapter
+        val widthSpec = MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY)
+        val heightSpec = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+        var height = 0
+        for (index in 0 until minOf(adapter.count, POPUP_MAX_ROWS)) {
+            val row = adapter.getView(index, null, list)
+            row.measure(widthSpec, heightSpec)
+            height += row.measuredHeight
+        }
+        return height
     }
 
     private fun popupCornerRadius() = LayoutUtils.dpToPx(context, POPUP_CORNER_RADIUS_DP).toFloat()
@@ -256,7 +269,6 @@ internal class DropdownInputView(
         const val POPUP_CORNER_RADIUS_DP = 16
         const val POPUP_ELEVATION_DP = 4
         const val POPUP_MAX_ROWS = 6
-        const val POPUP_ROW_HEIGHT_DP = 48
         const val SELECTED_ROW_ALPHA = 30
     }
 }
