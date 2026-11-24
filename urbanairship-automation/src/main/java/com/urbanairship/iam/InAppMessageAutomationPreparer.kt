@@ -183,9 +183,9 @@ internal class InAppMessageAutomationPreparer(
             return assetsManager.cacheAsset(scheduleID, listOf())
         }
 
-        val urlInfos = message.getUrlInfos()
+        val urlInfos = message.getUrlInfos().filter { it.prefetch }
         val imageUrls = urlInfos.filter { it.type == UrlInfo.UrlType.IMAGE }.map { it.url }
-        val videoUrls = urlInfos.filter { it.type == UrlInfo.UrlType.VIDEO && it.prefetch }.map { it.url }
+        val videoUrls = urlInfos.filter { it.type == UrlInfo.UrlType.VIDEO }.map { it.url }
 
         UALog.v { "Preparing assets $scheduleID: ${imageUrls + videoUrls}" }
 

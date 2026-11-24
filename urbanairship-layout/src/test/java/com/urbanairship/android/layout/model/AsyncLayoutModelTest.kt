@@ -445,6 +445,51 @@ public class AsyncLayoutModelTest {
         }
 
     @Test
+    public fun successfulLoad_withMediaImageNotPrefetched_doesNotCallTryAddChild(): TestResult =
+        runTest(testDispatcher) {
+            mockkStatic(FileUtils::class)
+            try {
+                // A download would succeed, so only the flag keeps the image out of the cache
+                every { FileUtils.downloadFile(any(), any()) } answers {
+                    (invocation.args[1] as File).apply {
+                        parentFile?.mkdirs()
+                        writeBytes(byteArrayOf(0x42))
+                    }
+                    mockk { every { isSuccess } returns true }
+                }
+
+                val info = parseAsyncInfo(asyncControllerJson())
+                session.addResponse(200, body = """
+                    {
+                        "type": "media",
+                        "url": "https://cdn.example.com/banner.png",
+                        "media_type": "image",
+                        "media_fit": "center_inside",
+                        "prefetch": false
+                    }
+                """.trimIndent())
+                val model = newModel(info)
+                val context = RuntimeEnvironment.getApplication()
+                val imageCache = mockk<ImageCache>(relaxed = true)
+                val env = mockk<ViewEnvironment>(relaxed = true) {
+                    every { imageCache() } returns imageCache
+                }
+
+                model.state.test {
+                    model.createView(context, env, null)
+                    advanceUntilIdle()
+                    skipItems(2)
+                    ensureAllEventsConsumed()
+                }
+
+                verify(exactly = 0) { FileUtils.downloadFile(any(), any()) }
+                verify(exactly = 0) { imageCache.tryAddChild(any()) }
+            } finally {
+                unmockkStatic(FileUtils::class)
+            }
+        }
+
+    @Test
     public fun successfulLoad_withMediaImage_callsImageCacheTryAddChildWithResolvingChild(): TestResult =
         runTest(testDispatcher) {
             mockkStatic(FileUtils::class)

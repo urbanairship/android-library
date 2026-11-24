@@ -727,6 +727,11 @@ internal class MediaInfo(
     val position: Position = json["position"]?.let(Position::fromJson) ?: Position.CENTER
     val video: Video? = json.optionalMap("video")?.let { Video.fromJson(it) }
     val viewOverrides: ViewOverrides? = json.optionalMap("view_overrides")?.let { ViewOverrides(it) }
+    /**
+     * Whether to download the media before display. Defaults to true for images and false for
+     * video, so a long video streams instead of delaying the message.
+     */
+    val prefetch: Boolean = json.optionalField<Boolean>("prefetch") ?: (mediaType == MediaType.IMAGE)
 
     /**
      * The url to show for [state]: the `view_overrides` this state selects, then the

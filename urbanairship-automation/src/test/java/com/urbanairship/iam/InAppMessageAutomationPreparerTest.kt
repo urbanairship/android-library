@@ -129,6 +129,50 @@ public class InAppMessageAutomationPreparerTest {
     }
 
     @Test
+    public fun testPrepareSkipsMediaNotPrefetched(): TestResult = runTest {
+        fun media(type: String, url: String, flag: String = "") = """
+            {
+              "size": { "width": "100%", "height": "auto" },
+              "view": { "type": "media", "media_type": "$type", "media_fit": "center_inside", "url": "$url"$flag }
+            }
+        """
+        val layout = AirshipLayout.fromJson(JsonValue.parseString("""
+            { "layout": {
+              "version": 1,
+              "presentation": {
+                "type": "modal",
+                "default_placement": { "size": { "width": "100%", "height": "100%" } }
+              },
+              "view": {
+                "type": "linear_layout",
+                "direction": "vertical",
+                "items": [
+                  ${media("video", "https://example.com/default.mp4")},
+                  ${media("image", "https://example.com/opted-out.png", ", \"prefetch\": false")},
+                  ${media("image", "https://example.com/default.png")}
+                ]
+              }
+            } }
+        """))
+        val sceneMessage = InAppMessage(
+            name = "scene",
+            displayContent = InAppMessageDisplayContent.AirshipLayoutContent(layout)
+        )
+
+        var cachedUrls: List<String>? = null
+        coEvery { assetsManager.cacheAsset(any(), any()) } answers {
+            cachedUrls = secondArg()
+            Result.success(mockk())
+        }
+        every { coordinatorManager.displayCoordinator(any()) } returns mockk()
+        every { adapterFactory.makeAdapter(any(), any(), any(), any()) } returns Result.success(mockk())
+
+        preparer.prepare(sceneMessage, preparedScheduleInfo).getOrThrow()
+
+        assertEquals(listOf("https://example.com/default.png"), cachedUrls)
+    }
+
+    @Test
     public fun testPrepareStreamsVideoWhenCachingItFails(): TestResult = runTest {
         val layout = AirshipLayout.fromJson(JsonValue.parseString("""{ "layout": $SCENE_MEDIA_LAYOUT }"""))
         val sceneMessage = InAppMessage(
@@ -263,7 +307,8 @@ public class InAppMessageAutomationPreparerTest {
                       "type": "media",
                       "media_type": "video",
                       "media_fit": "center_inside",
-                      "url": "https://example.com/video.mp4"
+                      "url": "https://example.com/video.mp4",
+                      "prefetch": true
                     }
                   },
                   {

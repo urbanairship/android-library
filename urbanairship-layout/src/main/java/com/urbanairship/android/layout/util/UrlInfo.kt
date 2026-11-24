@@ -20,10 +20,11 @@ public class UrlInfo(
     public val url: String,
     public val requiresNetwork: Boolean = true,
     /**
-     * Set only for a plain `video` file, which is downloaded before display like an image.
-     * YouTube and Vimeo are web embeds and can't be downloaded ahead of time.
+     * Whether the url is downloaded before display. Images are by default; a plain `video` file
+     * only when its layout opts in. YouTube and Vimeo are web embeds and can't be downloaded
+     * ahead of time.
      */
-    public val prefetch: Boolean = false
+    public val prefetch: Boolean = type == UrlType.IMAGE
 ) {
     public enum class UrlType {
         WEB_PAGE,
@@ -62,7 +63,11 @@ public class UrlInfo(
                         MediaType.VIMEO -> UrlType.VIDEO
                     }
                     fun urlInfo(url: String) = UrlInfo(
-                        urlType, url, prefetch = info.mediaType == MediaType.VIDEO && !isStreamingManifest(url)
+                        urlType, url, prefetch = when (info.mediaType) {
+                            MediaType.IMAGE -> info.prefetch
+                            MediaType.VIDEO -> info.prefetch && !isStreamingManifest(url)
+                            MediaType.YOUTUBE, MediaType.VIMEO -> false
+                        }
                     )
                     result.add(urlInfo(info.url))
                     info.urlSelectors.mapTo(result) { urlInfo(it.url) }
@@ -126,7 +131,7 @@ public class UrlInfo(
         }
 
         /**
-         * HLS and DASH manifests stream as before rather than being downloaded: a local copy of
+         * HLS and DASH manifests always stream rather than being downloaded: a local copy of
          * the manifest alone can't play.
          */
         private fun isStreamingManifest(url: String): Boolean {
