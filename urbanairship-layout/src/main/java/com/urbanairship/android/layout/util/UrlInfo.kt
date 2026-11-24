@@ -1,5 +1,6 @@
 package com.urbanairship.android.layout.util
 
+import android.net.Uri
 import com.urbanairship.android.layout.info.HasBackgrounds
 import com.urbanairship.android.layout.info.HasParallaxBackgrounds
 import com.urbanairship.android.layout.info.ImageButtonInfo
@@ -17,7 +18,12 @@ import com.urbanairship.android.layout.property.MediaType
 public class UrlInfo(
     public val type: UrlType,
     public val url: String,
-    public val requiresNetwork: Boolean = true
+    public val requiresNetwork: Boolean = true,
+    /**
+     * Set only for a plain `video` file, which is downloaded before display like an image.
+     * YouTube and Vimeo are web embeds and can't be downloaded ahead of time.
+     */
+    public val prefetch: Boolean = false
 ) {
     public enum class UrlType {
         WEB_PAGE,
@@ -55,11 +61,14 @@ public class UrlInfo(
                         MediaType.YOUTUBE,
                         MediaType.VIMEO -> UrlType.VIDEO
                     }
-                    result.add(UrlInfo(urlType, info.url))
-                    info.urlSelectors.mapTo(result) { UrlInfo(urlType, it.url) }
-                    info.viewOverrides?.url?.forEach { it.value?.let { url -> result.add(UrlInfo(urlType, url)) } }
+                    fun urlInfo(url: String) = UrlInfo(
+                        urlType, url, prefetch = info.mediaType == MediaType.VIDEO && !isStreamingManifest(url)
+                    )
+                    result.add(urlInfo(info.url))
+                    info.urlSelectors.mapTo(result) { urlInfo(it.url) }
+                    info.viewOverrides?.url?.forEach { it.value?.let { url -> result.add(urlInfo(url)) } }
                     info.viewOverrides?.urlSelectors?.forEach { override ->
-                        override.value?.mapTo(result) { UrlInfo(urlType, it.url) }
+                        override.value?.mapTo(result) { urlInfo(it.url) }
                     }
                 }
                 is ImageButtonInfo -> {
@@ -114,6 +123,15 @@ public class UrlInfo(
             }
 
             return result
+        }
+
+        /**
+         * HLS and DASH manifests stream as before rather than being downloaded: a local copy of
+         * the manifest alone can't play.
+         */
+        private fun isStreamingManifest(url: String): Boolean {
+            val path = Uri.parse(url).path?.lowercase() ?: return false
+            return path.endsWith(".m3u8") || path.endsWith(".mpd")
         }
 
         /** A view's own `backgrounds`, whether or not they can carry `parallax`. */

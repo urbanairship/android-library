@@ -27,7 +27,40 @@ public class UrlInfoTest {
         })
     }
 
+    /** Only a plain `video` file is downloaded ahead of time; YouTube and Vimeo are web embeds. */
+    @Test
+    public fun testOnlyPlainVideoIsPrefetched() {
+        fun urls(mediaType: String, url: String = "https://example.com/video.mp4") = UrlInfo.from(
+            LayoutInfo(JsonValue.parseString(mediaLayout(mediaType, url)).optMap()).view
+        )
+
+        assertTrue(urls("video").single().let { it.type == UrlInfo.UrlType.VIDEO && it.prefetch })
+        assertTrue(urls("youtube").single().let { it.type == UrlInfo.UrlType.VIDEO && !it.prefetch })
+        assertTrue(urls("vimeo").single().let { it.type == UrlInfo.UrlType.VIDEO && !it.prefetch })
+        // A streaming manifest alone can't play from a local copy
+        assertTrue(urls("video", "https://example.com/live.m3u8?token=1").single().let { !it.prefetch })
+        assertTrue(urls("video", "https://example.com/stream.mpd").single().let { !it.prefetch })
+    }
+
     private companion object {
+        private fun mediaLayout(mediaType: String, url: String) = """
+            {
+              "version": 1,
+              "presentation": {
+                "type": "modal",
+                "default_placement": {
+                  "size": { "width": "100%", "height": "100%" }
+                }
+              },
+              "view": {
+                "type": "media",
+                "media_type": "$mediaType",
+                "media_fit": "center_inside",
+                "url": "$url"
+              }
+            }
+        """
+
         // Adapted from the devapp MOBILE-5724-nub-stack-image-view.yaml sample, with an
         // image_url item added alongside the shape item.
         private const val BANNER_NUB_LAYOUT = """

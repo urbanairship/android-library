@@ -4,6 +4,7 @@ package com.urbanairship.iam
 
 import android.content.Context
 import com.urbanairship.UALog
+import kotlinx.coroutines.CancellationException
 import com.urbanairship.android.layout.assets.AirshipCachedAssets
 import com.urbanairship.android.layout.assets.AssetCacheManager
 import com.urbanairship.android.layout.analytics.events.LayoutResolutionEvent
@@ -182,17 +183,24 @@ internal class InAppMessageAutomationPreparer(
             return assetsManager.cacheAsset(scheduleID, listOf())
         }
 
-        val imageUrls = message
-            .getUrlInfos()
-            .mapNotNull {
-                return@mapNotNull when(it.type) {
-                    UrlInfo.UrlType.IMAGE -> it.url
-                    else -> null
-                }
-            }
+        val urlInfos = message.getUrlInfos()
+        val imageUrls = urlInfos.filter { it.type == UrlInfo.UrlType.IMAGE }.map { it.url }
+        val videoUrls = urlInfos.filter { it.type == UrlInfo.UrlType.VIDEO && it.prefetch }.map { it.url }
 
-        UALog.v { "Preparing assets $scheduleID: $imageUrls" }
+        UALog.v { "Preparing assets $scheduleID: ${imageUrls + videoUrls}" }
 
-        return assetsManager.cacheAsset(scheduleID, imageUrls)
+        if (videoUrls.isEmpty()) {
+            return assetsManager.cacheAsset(scheduleID, imageUrls)
+        }
+
+        return try {
+            assetsManager.cacheAsset(scheduleID, imageUrls + videoUrls)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Video prefetch is best effort, an uncached video streams once displayed
+            UALog.d(e) { "Failed to cache video for $scheduleID, it will stream instead" }
+            assetsManager.cacheAsset(scheduleID, imageUrls)
+        }
     }
 }

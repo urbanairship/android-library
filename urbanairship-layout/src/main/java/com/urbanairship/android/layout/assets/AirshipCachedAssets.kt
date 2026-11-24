@@ -173,8 +173,7 @@ public class DefaultAirshipCachedAssets(
 
     @Throws(IOException::class)
     private fun getCachedAssetUrl(remote: Uri): Uri {
-        val hash = remote.path?.toSha256()
-            ?: throw IOException("Failed to generate cached asset URL hash!")
+        val hash = remote.toString().toSha256()
         return File(directory, hash).toUri()
     }
 

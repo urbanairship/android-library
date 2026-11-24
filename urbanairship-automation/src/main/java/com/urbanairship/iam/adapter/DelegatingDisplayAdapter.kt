@@ -41,7 +41,7 @@ internal class DelegatingDisplayAdapter(
             when(it.type) {
                 UrlInfo.UrlType.WEB_PAGE -> it.requiresNetwork
                 UrlInfo.UrlType.IMAGE -> it.requiresNetwork && !assets.isCached(it.url)
-                UrlInfo.UrlType.VIDEO -> it.requiresNetwork
+                UrlInfo.UrlType.VIDEO -> it.requiresNetwork && !(it.prefetch && assets.isCached(it.url))
             }
         }
 
