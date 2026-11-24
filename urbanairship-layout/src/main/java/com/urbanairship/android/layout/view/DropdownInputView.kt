@@ -3,6 +3,11 @@ package com.urbanairship.android.layout.view
 
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Outline
+import android.graphics.drawable.GradientDrawable
+import android.util.TypedValue
+import android.view.ViewOutlineProvider
+import androidx.core.graphics.ColorUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -11,8 +16,9 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.BaseAdapter
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ListView
+import android.widget.PopupWindow
 import android.widget.TextView
-import androidx.appcompat.widget.ListPopupWindow
 import androidx.core.view.AccessibilityDelegateCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
@@ -22,6 +28,7 @@ import com.urbanairship.android.layout.info.DropdownInputInfo
 import com.urbanairship.android.layout.model.Background
 import com.urbanairship.android.layout.model.DropdownInputModel
 import com.urbanairship.android.layout.util.LayoutUtils
+import com.urbanairship.android.layout.util.nameFormController
 import com.urbanairship.android.layout.util.ResourceUtils.spToPx
 import com.urbanairship.android.layout.widget.TappableView
 import com.urbanairship.android.layout.widget.drawInsideStroke
@@ -56,7 +63,7 @@ internal class DropdownInputView(
     }
 
     private var selectedOption: DropdownInputInfo.Option? = null
-    private var popup: ListPopupWindow? = null
+    private var popup: PopupWindow? = null
 
     init {
         background = null
@@ -85,9 +92,16 @@ internal class DropdownInputView(
             override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfoCompat) {
                 super.onInitializeAccessibilityNodeInfo(host, info)
                 info.className = android.widget.Spinner::class.java.name
-                model.contentDescription(context)?.ifBlank { null }?.let {
-                    info.text = listOfNotNull(it, selectedOption?.let { o -> model.label(context, o) })
-                        .joinToString(", ")
+                info.nameFormController(
+                    host = host,
+                    id = host.id,
+                    description = model.contentDescription(context),
+                    fallback = null
+                )
+                // The selection is read after the name; with no name, the field's own text is read.
+                info.contentDescription?.takeIf { it.isNotBlank() }?.let { name ->
+                    val selection = selectedOption?.let { model.label(context, it) }
+                    info.contentDescription = listOfNotNull(name, selection).joinToString(", ")
                 }
             }
         })
@@ -158,18 +172,48 @@ internal class DropdownInputView(
         if (rows.isEmpty()) return
 
         popup?.dismiss()
-        popup = ListPopupWindow(context).apply {
-            anchorView = this@DropdownInputView
-            width = this@DropdownInputView.width
-            isModal = true
-            setAdapter(OptionsAdapter(rows))
-            setOnItemClickListener { _, _, position, _ ->
-                model.select(rows[position])
-                dismiss()
+        val corner = popupCornerRadius()
+        val list = ListView(context).apply {
+            adapter = OptionsAdapter(rows)
+            divider = null
+            // Clip the rows to the rounded corners.
+            clipToOutline = true
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: Outline) {
+                    outline.setRoundRect(0, 0, view.width, view.height, corner)
+                }
             }
-            setOnDismissListener { popup = null }
-            show()
         }
+        val window = PopupWindow(
+            list,
+            width,
+            minOf(rows.size, POPUP_MAX_ROWS) * LayoutUtils.dpToPx(context, POPUP_ROW_HEIGHT_DP) + 1
+        ).apply {
+            isFocusable = true
+            isOutsideTouchable = true
+            // A rounded surface with a soft shadow.
+            setBackgroundDrawable(
+                GradientDrawable().apply {
+                    setColor(popupSurfaceColor())
+                    cornerRadius = corner
+                }
+            )
+            elevation = LayoutUtils.dpToPx(context, POPUP_ELEVATION_DP).toFloat()
+            setOnDismissListener { popup = null }
+        }
+        list.setOnItemClickListener { _, _, position, _ ->
+            model.select(rows[position])
+            window.dismiss()
+        }
+        popup = window
+        window.showAsDropDown(this, 0, LayoutUtils.dpToPx(context, 4))
+    }
+
+    private fun popupCornerRadius() = LayoutUtils.dpToPx(context, POPUP_CORNER_RADIUS_DP).toFloat()
+
+    private fun popupSurfaceColor(): Int = TypedValue().let {
+        context.theme.resolveAttribute(android.R.attr.colorBackground, it, true)
+        it.data
     }
 
     private inner class OptionsAdapter(private val rows: List<DropdownInputInfo.Option?>) : BaseAdapter() {
@@ -196,6 +240,8 @@ internal class DropdownInputView(
                 )
                 compoundDrawablePadding = padding
                 if (isSelected) {
+                    // A soft tint of the text color highlights the selected row.
+                    setBackgroundColor(ColorUtils.setAlphaComponent(appearance.color.resolve(context), SELECTED_ROW_ALPHA))
                     compoundDrawablesRelative[2]?.mutate()?.setTint(appearance.color.resolve(context))
                     compoundDrawablesRelative[2]?.setBounds(0, 0, textSize.toInt(), textSize.toInt())
                     setCompoundDrawablesRelative(null, null, compoundDrawablesRelative[2], null)
@@ -205,4 +251,12 @@ internal class DropdownInputView(
     }
 
     override fun taps(): Flow<Unit> = clicksChannel.receiveAsFlow()
+
+    private companion object {
+        const val POPUP_CORNER_RADIUS_DP = 16
+        const val POPUP_ELEVATION_DP = 4
+        const val POPUP_MAX_ROWS = 6
+        const val POPUP_ROW_HEIGHT_DP = 48
+        const val SELECTED_ROW_ALPHA = 30
+    }
 }
