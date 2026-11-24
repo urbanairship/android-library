@@ -2,11 +2,13 @@
 package com.urbanairship.android.layout.view
 
 import android.content.Context
+import android.content.res.Configuration
+import android.graphics.Color
 import android.graphics.Canvas
 import android.graphics.Outline
 import android.graphics.drawable.GradientDrawable
-import android.util.TypedValue
 import android.view.ViewOutlineProvider
+import androidx.core.content.res.use
 import androidx.core.graphics.ColorUtils
 import android.view.Gravity
 import android.view.View
@@ -224,9 +226,18 @@ internal class DropdownInputView(
 
     private fun popupCornerRadius() = LayoutUtils.dpToPx(context, POPUP_CORNER_RADIUS_DP).toFloat()
 
-    private fun popupSurfaceColor(): Int = TypedValue().let {
-        context.theme.resolveAttribute(android.R.attr.colorBackground, it, true)
-        it.data
+    /**
+     * The theme's window background color. Reading it as a styled color resolves a color selector
+     * to its default color, and a theme without the attribute gets an opaque surface for the
+     * current light or dark mode rather than a transparent popup.
+     */
+    private fun popupSurfaceColor(): Int {
+        val isNight = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        val fallback = if (isNight) Color.parseColor("#1C1B1F") else Color.WHITE
+        return context.obtainStyledAttributes(intArrayOf(android.R.attr.colorBackground)).use {
+            it.getColor(0, fallback)
+        }
     }
 
     private inner class OptionsAdapter(private val rows: List<DropdownInputInfo.Option?>) : BaseAdapter() {
