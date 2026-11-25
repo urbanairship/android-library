@@ -336,6 +336,27 @@ public class ThomasBannerSafeAreaTest {
     }
 
     @Test
+    @Config(sdk = [29])
+    public fun testABottomBannerFollowsAKeyboardShownWithoutAnInsetsDispatchBelowApi30() {
+        // Below API 30 androidx reads any system-window bottom above the stable one as the IME.
+        @Suppress("DEPRECATION")
+        fun barsWith(ime: Insets) = WindowInsetsCompat.Builder()
+            .setInsets(WindowInsetsCompat.Type.systemBars(), bars)
+            .setStableInsets(bars)
+            .setInsets(WindowInsetsCompat.Type.ime(), ime)
+            .build()
+        every { ViewCompat.getRootWindowInsets(any()) } returns barsWith(Insets.NONE)
+        val banner = banner(""""ignore_safe_area": true""", barsWith(Insets.NONE), vertical = "bottom")
+        assertEquals(Insets.NONE, padding(banner))
+
+        // adjustPan below API 30 shows the IME without dispatching insets; only the root insets see it.
+        every { ViewCompat.getRootWindowInsets(any()) } returns barsWith(Insets.of(0, 0, 0, 300))
+        banner.viewTreeObserver.dispatchOnGlobalLayout()
+
+        assertEquals(Insets.of(0, 0, 0, 300), padding(banner))
+    }
+
+    @Test
     public fun testABottomBannerAboveTheKeyboardHandsItsSceneNoBottomInset() {
         val withKeyboard = WindowInsetsCompat.Builder()
             .setInsets(WindowInsetsCompat.Type.systemBars(), bars)

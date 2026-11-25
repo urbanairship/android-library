@@ -12,6 +12,7 @@ import android.os.Build
 import android.transition.TransitionManager
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewTreeObserver
 import android.view.WindowInsets
 import androidx.annotation.RestrictTo
 import androidx.constraintlayout.widget.ConstraintLayout
@@ -158,6 +159,25 @@ public class ThomasBannerView internal constructor(
     /** The insets the host last dispatched to the banner, the most a `cascade` edge can hand down. */
     private var receivedInsets: WindowInsetsCompat? = null
 
+    /** The IME height the bottom padding last cleared, in pixels. */
+    private var clearedKeyboard = 0
+
+    /**
+     * Re-applies the insets when the IME's height changes below API 30.
+     *
+     * There a host in `adjustPan` pans its window for the IME without dispatching insets, so
+     * [dispatchApplyWindowInsets] never sees the keyboard; [ViewCompat.getRootWindowInsets] does,
+     * from the root view's visible insets.
+     */
+    private val legacyKeyboardListener = ViewTreeObserver.OnGlobalLayoutListener {
+        val placement = resolvedPlacement()
+        if (!PlacementSafeArea.reachedEdges(placement.size, placement.position.asPosition()).bottom) {
+            return@OnGlobalLayoutListener
+        }
+        val ime = ViewCompat.getRootWindowInsets(this)?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0
+        if (ime != clearedKeyboard) applyWindowInsets()
+    }
+
     /**
      * Applies window insets to the banner and hands its frame what the placement passes on.
      *
@@ -200,6 +220,7 @@ public class ThomasBannerView internal constructor(
             if (isReached) maxOf(respectedInset, regionInset) else 0
         // The IME counts from the window's bottom, so it covers the navigation bar too.
         val keyboard = if (reached.bottom) ime.bottom else 0
+        clearedKeyboard = keyboard
         updatePadding(
             left = clear(if (isRtl) reached.end else reached.start, respected.left, region.left),
             top = clear(reached.top, respected.top, region.top),
@@ -223,6 +244,14 @@ public class ThomasBannerView internal constructor(
         // is pending, then request a pass for later changes (rotation, IME).
         applyWindowInsets()
         ViewCompat.requestApplyInsets(this)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            viewTreeObserver.addOnGlobalLayoutListener(legacyKeyboardListener)
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        viewTreeObserver.removeOnGlobalLayoutListener(legacyKeyboardListener)
+        super.onDetachedFromWindow()
     }
 
     /** Runs the enter transition on the [frame] via the [TransitionFactory]. */
