@@ -4,6 +4,8 @@ package com.urbanairship.android.layout.property
 import com.urbanairship.UALog
 import com.urbanairship.android.layout.model.SafeAreaAware
 import com.urbanairship.android.layout.model.SafeAreaAware.Companion.ignoreSafeAreaFromJson
+import com.urbanairship.android.layout.model.SafeAreaAware.Companion.safeAreaInsetsFromJson
+import com.urbanairship.android.layout.model.SafeAreaAware.Companion.sizeRelativeToFromJson
 import com.urbanairship.json.JsonException
 import com.urbanairship.json.JsonValue
 import com.urbanairship.json.optionalList
@@ -17,11 +19,13 @@ public class BannerPlacement public constructor(
     public val backgroundColor: Color?,
     public val transition: BannerTransition?,
     public val swipeToDismiss: Boolean = true,
-    public val shadow: Shadow? = null
+    public val shadow: Shadow? = null,
+    private val safeAreaInsets: SafeAreaInsets? = null,
+    private val sizeRelativeTo: SizeRelativeTo? = null
 ) : SafeAreaAware {
 
-    override fun shouldIgnoreSafeArea(): Boolean {
-        return ignoreSafeArea
+    override val safeArea: PlacementSafeArea by lazy {
+        PlacementSafeArea.resolve(ignoreSafeArea, safeAreaInsets, sizeRelativeTo, size, position.asPosition())
     }
 
     public companion object {
@@ -71,7 +75,9 @@ public class BannerPlacement public constructor(
                 backgroundColor = content[KEY_BACKGROUND]?.let(Color::fromJson),
                 transition = content[KEY_TRANSITION]?.let(BannerTransition::fromJson),
                 swipeToDismiss = swipeToDismiss,
-                shadow = shadow
+                shadow = shadow,
+                safeAreaInsets = safeAreaInsetsFromJson(content),
+                sizeRelativeTo = sizeRelativeToFromJson(content)
             )
         }
     }

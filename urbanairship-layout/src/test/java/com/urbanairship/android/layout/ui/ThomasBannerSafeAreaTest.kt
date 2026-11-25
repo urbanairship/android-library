@@ -1,0 +1,334 @@
+/* Copyright Airship and Contributors */
+package com.urbanairship.android.layout.ui
+
+import android.app.Activity
+import android.content.pm.ApplicationInfo
+import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import com.urbanairship.android.layout.BannerPresentation
+import com.urbanairship.android.layout.environment.LayoutState
+import com.urbanairship.android.layout.environment.ModelEnvironment
+import com.urbanairship.android.layout.environment.ViewEnvironment
+import com.urbanairship.android.layout.info.LayoutInfo
+import com.urbanairship.android.layout.util.ResourceUtils
+import com.urbanairship.android.layout.util.WindowPixels
+import com.urbanairship.android.layout.view.ContainerLayoutView
+import com.urbanairship.android.layout.widget.ConstrainedFrameLayout
+import com.urbanairship.json.JsonValue
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.mockkObject
+import io.mockk.mockkStatic
+import io.mockk.unmockkObject
+import io.mockk.unmockkStatic
+import java.time.Duration
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+/** How a banner placement keeps clear of the safe area, sizes itself, and what it hands its scene. */
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(qualifiers = "mdpi", sdk = [34])
+public class ThomasBannerSafeAreaTest {
+
+    private val testDispatcher = StandardTestDispatcher()
+    private val testScope = TestScope(testDispatcher)
+
+    private val viewEnv: ViewEnvironment = mockk(relaxed = true) {
+        every { isIgnoringSafeAreas } returns false
+        every { imageCache() } returns null
+    }
+
+    private val bars = Insets.of(20, 50, 10, 34)
+    private val windowInsets = WindowInsetsCompat.Builder()
+        .setInsets(WindowInsetsCompat.Type.systemBars(), bars)
+        .build()
+
+    @Before
+    public fun setUp() {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testDispatcher.scheduler))
+        mockkStatic(ViewCompat::class)
+        every { ViewCompat.getRootWindowInsets(any()) } returns windowInsets
+        mockkObject(ResourceUtils)
+        every { ResourceUtils.getWindowPixels(any(), any()) } returns WindowPixels.of(300, 800, bars)
+    }
+
+    @After
+    public fun tearDown() {
+        unmockkObject(ResourceUtils)
+        unmockkStatic(ViewCompat::class)
+        Dispatchers.resetMain()
+    }
+
+    /**
+     * A banner at [horizontal] and [vertical] whose placement has [fields], holding a container
+     * whose one item respects every edge, that the host dispatches [received] to.
+     */
+    private fun banner(
+        fields: String,
+        received: WindowInsetsCompat = windowInsets,
+        horizontal: String = "center",
+        vertical: String = "top",
+        size: String = """{"width": "100%", "height": "auto"}""",
+        rtl: Boolean = false
+    ): ThomasBannerView {
+        val scene = """
+            {"version": 1,
+             "presentation": {"type": "banner",
+               "default_placement": {"size": $size,
+                 "position": {"horizontal": "$horizontal", "vertical": "$vertical"}
+                 ${if (fields.isEmpty()) "" else ", $fields"}}},
+             "view": {"type": "container", "items": [{
+               "position": {"horizontal": "center", "vertical": "top"},
+               "size": {"width": "100%", "height": 48},
+               "view": {"type": "empty_view"}
+             }]}}
+        """.trimIndent()
+        val layout = LayoutInfo(JsonValue.parseString(scene).optMap())
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        // A view only resolves a right-to-left direction in an app that declares RTL support.
+        if (rtl) activity.applicationInfo.flags = activity.applicationInfo.flags or ApplicationInfo.FLAG_SUPPORTS_RTL
+        val environment = ModelEnvironment(
+            layoutState = LayoutState.EMPTY,
+            reporter = mockk(relaxUnitFun = true),
+            actionsRunner = mockk(relaxUnitFun = true),
+            displayTimer = mockk(relaxed = true),
+            modelScope = testScope
+        )
+        val model = LayoutViewModel().getOrCreateModel(layout.view, environment)
+        val banner = ThomasBannerView(activity, model, layout.presentation as BannerPresentation, viewEnv)
+        activity.setContentView(FrameLayout(activity).apply {
+            if (rtl) layoutDirection = View.LAYOUT_DIRECTION_RTL
+            addView(banner, FrameLayout.LayoutParams(300, ViewGroup.LayoutParams.WRAP_CONTENT))
+        })
+        settle()
+        ViewCompat.dispatchApplyWindowInsets(banner, received)
+        settle()
+        return banner
+    }
+
+    private fun padding(banner: View) =
+        Insets.of(banner.paddingLeft, banner.paddingTop, banner.paddingRight, banner.paddingBottom)
+
+    private fun settle() {
+        repeat(4) {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(20))
+            testDispatcher.scheduler.advanceUntilIdle()
+        }
+    }
+
+    private fun frame(banner: ThomasBannerView): View =
+        banner.descendants().filterIsInstance<ConstrainedFrameLayout>().first()
+
+    /** Returns the frame of the container's one item. */
+    private fun item(banner: ThomasBannerView): View {
+        val container = banner.descendants().filterIsInstance<ContainerLayoutView>().single()
+        return container.getChildAt(0)
+    }
+
+    private fun View.descendants(): Sequence<View> = sequence {
+        yield(this@descendants)
+        if (this@descendants is ViewGroup) (0 until childCount).forEach { yieldAll(getChildAt(it).descendants()) }
+    }
+
+    @Test
+    public fun testTheBooleanKeepsATopBannerClearOfTheTopOnly() {
+        val banner = banner(""""ignore_safe_area": false""")
+
+        assertEquals(Insets.of(0, 50, 0, 0), padding(banner))
+        assertEquals("respect hands the scene nothing", 0, item(banner).top)
+        assertEquals(0, item(banner).left)
+        assertEquals(300, item(banner).right)
+    }
+
+    @Test
+    public fun testTheBooleanKeepsABottomBannerClearOfTheBottomOnly() {
+        val banner = banner(""""ignore_safe_area": false""", vertical = "bottom")
+
+        assertEquals(Insets.of(0, 0, 0, 34), padding(banner))
+    }
+
+    @Test
+    public fun testTheBooleanKeepsAStartBannerClearOfItsOwnSide() {
+        val banner = banner(""""ignore_safe_area": false""", horizontal = "start", size = """{"width": "50%", "height": "auto"}""")
+
+        assertEquals(Insets.of(20, 50, 0, 0), padding(banner))
+    }
+
+    @Test
+    public fun testTheBooleanKeepsAStartBannerClearOfTheRightRightToLeft() {
+        val banner = banner(
+            """"ignore_safe_area": false""", horizontal = "start", size = """{"width": "50%", "height": "auto"}""", rtl = true
+        )
+
+        assertEquals(Insets.of(0, 50, 10, 0), padding(banner))
+    }
+
+    @Test
+    public fun testTheBooleanPlacesABannerLikeTheMatchingSettingRightToLeft() {
+        for ((boolean, mode) in listOf(false to "respect", true to "pass_on")) {
+            val size = """{"width": "50%", "height": "auto"}"""
+            val fromBoolean = banner(""""ignore_safe_area": $boolean""", horizontal = "start", size = size, rtl = true)
+            val fromSetting = banner(
+                """"ignore_safe_area": $boolean, "safe_area_insets": {"type": "all", "mode": "$mode"}""",
+                horizontal = "start", size = size, rtl = true
+            )
+
+            assertEquals(padding(fromSetting), padding(fromBoolean))
+            assertEquals(frame(fromSetting).left, frame(fromBoolean).left)
+            assertEquals(frame(fromSetting).right, frame(fromBoolean).right)
+            assertEquals(item(fromSetting).left, item(fromBoolean).left)
+            assertEquals(item(fromSetting).right, item(fromBoolean).right)
+        }
+    }
+
+    @Test
+    public fun testTheBooleanTruePassesEveryInsetOnFromTheWindowEdge() {
+        val banner = banner(""""ignore_safe_area": true""")
+
+        assertEquals(Insets.NONE, padding(banner))
+        assertEquals(50, item(banner).top)
+        assertEquals(20, item(banner).left)
+        assertEquals(290, item(banner).right)
+    }
+
+    @Test
+    public fun testTheSceneReceivesInsetsOnce() {
+        var dispatches = 0
+        val banner = banner(""""ignore_safe_area": true""")
+        val itemView = (item(banner) as ViewGroup).getChildAt(0)
+        ViewCompat.setOnApplyWindowInsetsListener(itemView) { _, insets ->
+            dispatches++
+            insets
+        }
+
+        ViewCompat.dispatchApplyWindowInsets(banner, windowInsets)
+
+        assertEquals(1, dispatches)
+    }
+
+    @Test
+    public fun testMixedModesInTheWindowHandTheSceneOnlyThePassedOnEdges() {
+        val banner = banner(
+            """"safe_area_insets": {"type": "per_edge", "top": "pass_on", "start": "ignore"},
+               "size_relative_to": {"type": "window"}"""
+        )
+
+        assertEquals(Insets.NONE, padding(banner))
+        assertEquals("the passed-on top reaches the item", 50, item(banner).top)
+        assertEquals("the ignored start doesn't", 0, item(banner).left)
+        assertEquals("the respected end reaches neither", 300, item(banner).right)
+    }
+
+    @Test
+    public fun testRespectInTheWindowStillKeepsTheAnchoredEdgeClear() {
+        val banner = banner(""""safe_area_insets": {"type": "all", "mode": "respect"}, "size_relative_to": {"type": "window"}""")
+
+        assertEquals(Insets.of(0, 50, 0, 0), padding(banner))
+    }
+
+    @Test
+    public fun testPassOnInTheSafeAreaIsPlacedInsideItAndHandsNothingThere() {
+        val banner = banner(""""safe_area_insets": {"type": "per_edge", "top": "pass_on"}""")
+
+        assertEquals(Insets.of(0, 50, 0, 0), padding(banner))
+        assertEquals(0, item(banner).top)
+    }
+
+    @Test
+    public fun testAutoOnAFullWidthTopBannerHandsTheInsetsPastItsMargin() {
+        val banner = banner(
+            """"safe_area_insets": {"type": "auto"}, "size_relative_to": {"type": "window"},
+               "margin": {"top": 10, "start": 0, "end": 0, "bottom": 0}"""
+        )
+
+        assertEquals(Insets.NONE, padding(banner))
+        assertEquals(40, item(banner).top)
+        assertEquals(20, item(banner).left)
+        assertEquals(290, item(banner).right)
+    }
+
+    @Test
+    public fun testABottomBannerClearsTheKeyboardOnlyWhenItsBottomIsKeptClear() {
+        val withKeyboard = WindowInsetsCompat.Builder()
+            .setInsets(WindowInsetsCompat.Type.systemBars(), bars)
+            .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, 300))
+            .build()
+        every { ViewCompat.getRootWindowInsets(any()) } returns withKeyboard
+
+        assertEquals(Insets.of(0, 0, 0, 300), padding(banner(""""ignore_safe_area": false""", withKeyboard, vertical = "bottom")))
+        assertEquals(Insets.NONE, padding(banner(""""ignore_safe_area": true""", withKeyboard, vertical = "bottom")))
+    }
+
+    @Test
+    public fun testABannerHandsTheSceneTheDisplayCutoutOnlyWhereItPassesItOn() {
+        val received = WindowInsetsCompat.Builder()
+            .setInsets(WindowInsetsCompat.Type.systemBars(), Insets.of(0, 50, 0, 34))
+            .setInsets(WindowInsetsCompat.Type.displayCutout(), Insets.of(30, 0, 0, 0))
+            .build()
+
+        val respect = banner(""""ignore_safe_area": false""", received)
+        assertEquals(0, item(respect).left)
+
+        val passOn = banner(""""ignore_safe_area": true""", received)
+        assertEquals(30, item(passOn).left)
+    }
+
+    @Test
+    public fun testPassOnHandsTheSceneOnlyWhatTheBannerReceived() {
+        val received = WindowInsetsCompat.Builder()
+            .setInsets(WindowInsetsCompat.Type.systemBars(), Insets.of(20, 0, 10, 34))
+            .build()
+        val banner = banner(""""ignore_safe_area": true""", received)
+
+        assertEquals("the host handed the banner no top inset", 0, item(banner).top)
+        assertEquals(20, item(banner).left)
+    }
+
+    @Test
+    public fun testPassOnHandsTheSceneNothingWhenTheInsetsArriveConsumed() {
+        val banner = banner(""""ignore_safe_area": true""", WindowInsetsCompat.CONSUMED)
+
+        assertEquals(0, item(banner).top)
+    }
+
+    @Test
+    public fun testPercentSizesFollowSizeRelativeTo() {
+        val half = """{"width": "50%", "height": "auto"}"""
+
+        assertEquals(150, frame(banner(""""size_relative_to": {"type": "window"}""", size = half)).width)
+        assertEquals(135, frame(banner(""""size_relative_to": {"type": "safe_area"}""", size = half)).width)
+    }
+
+    @Test
+    public fun testPercentSizesDefaultToTheRegionTheBooleanNames() {
+        val half = """{"width": "50%", "height": "auto"}"""
+
+        assertEquals(150, frame(banner(""""ignore_safe_area": true""", size = half)).width)
+        assertEquals(135, frame(banner(""""ignore_safe_area": false""", size = half)).width)
+        assertEquals(
+            "size_relative_to wins over the boolean",
+            150,
+            frame(banner(""""ignore_safe_area": false, "size_relative_to": {"type": "window"}""", size = half)).width
+        )
+    }
+}

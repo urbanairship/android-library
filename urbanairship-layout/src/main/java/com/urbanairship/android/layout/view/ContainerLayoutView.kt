@@ -11,6 +11,7 @@ import android.util.SparseBooleanArray
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.WindowInsets
 import android.widget.FrameLayout
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.graphics.Insets
@@ -26,6 +27,8 @@ import com.urbanairship.android.layout.model.ContainerLayoutModel.Item
 import com.urbanairship.android.layout.model.ItemProperties
 import com.urbanairship.android.layout.property.Background as BackgroundLayer
 import com.urbanairship.android.layout.property.Margin
+import com.urbanairship.android.layout.property.SAFE_AREA_TYPES
+import com.urbanairship.android.layout.property.SafeAreaInsets
 import com.urbanairship.android.layout.util.ConstraintSetBuilder
 import com.urbanairship.android.layout.util.LayoutUtils
 import com.urbanairship.android.layout.util.ResourceUtils
@@ -44,7 +47,6 @@ import com.urbanairship.android.layout.widget.statesLength
 import com.urbanairship.android.layout.widget.ItemWrapper
 import com.urbanairship.android.layout.widget.LengthBasisProvider
 import com.urbanairship.android.layout.widget.ShrinkableView
-import androidx.core.view.OnApplyWindowInsetsListener as OnApplyWindowInsetsListenerCompat
 
 internal class ContainerLayoutView(
     context: Context,
@@ -54,7 +56,11 @@ internal class ContainerLayoutView(
 ) : ClippableConstraintLayout(context), BaseView, ShrinkableView, AutoSizeProvider,
     LengthBasisProvider {
 
-    private val frameShouldIgnoreSafeArea = SparseBooleanArray()
+    // frameId -> the item's safe area mode on each edge.
+    private val frameSafeAreaModes = SparseArray<SafeAreaInsets.Edges>()
+    // Frames whose margin carries an inset, so insets that later arrive empty take it back off.
+    private val framesInsetMargined = SparseBooleanArray()
+    private val constraintBuilder = ConstraintSetBuilder.newBuilder(context)
     private val frameMargins = SparseArray<Margin>()
     // frameId -> aspectRatio for height-auto items with a declared width. A percent width is solved
     // with the other percent items; onMeasure derives the height from it here rather than leaving it
@@ -98,13 +104,11 @@ internal class ContainerLayoutView(
         backgroundsPainter.backgrounds = model.viewInfo.backgrounds
         backgroundsPainter.attachedViewBackgrounds = videoBackgrounds.paintedByView
         clipChildren = true
-        val constraintBuilder = ConstraintSetBuilder.newBuilder(context)
         // Before the items, so the layer draws below them. Carries no constraints of its own --
         // it's sized and placed against the container's box, not against its siblings.
         videoBackgrounds.addTo(this)
         addItems(model.items, constraintBuilder)
         constraintBuilder.build().applyTo(this)
-        ViewCompat.setOnApplyWindowInsetsListener(this, WindowInsetsListener(constraintBuilder))
 
         layoutTransition = LayoutTransition().apply {
             // Prevent unwanted flickering when switching visibility between two views
@@ -185,7 +189,7 @@ internal class ContainerLayoutView(
             .size(info.size, frameId)
             .margin(info.margin, frameId)
 
-        frameShouldIgnoreSafeArea.put(frameId, info.ignoreSafeArea)
+        frameSafeAreaModes.put(frameId, info.safeAreaModes)
         frameMargins.put(frameId, info.margin ?: Margin.NONE)
         itemDeclarations.add(info.size to itemView)
 
@@ -665,39 +669,60 @@ internal class ContainerLayoutView(
         }
     }
 
-    private inner class WindowInsetsListener(
-        private val constraintBuilder: ConstraintSetBuilder
-    ) : OnApplyWindowInsetsListenerCompat {
-        override fun onApplyWindowInsets(
-            v: View,
-            windowInsets: WindowInsetsCompat
-        ): WindowInsetsCompat {
-            val applied = ViewCompat.onApplyWindowInsets(v, windowInsets)
-            val insets = applied.getInsets(WindowInsetsCompat.Type.systemBars())
-            if (applied.isConsumed || insets == Insets.NONE) {
-                return WindowInsetsCompat.CONSUMED
-            }
+    /**
+     * Hands each item the insets its modes pass on, and adds the ones it respects to its margin.
+     *
+     * Doesn't call super: `ViewGroup` would dispatch the insets to the item frames a second time,
+     * replacing what each one was handed.
+     *
+     * @param insets the insets the parent dispatched.
+     * @return [insets], unchanged.
+     */
+    override fun dispatchApplyWindowInsets(insets: WindowInsets): WindowInsets {
+        // Not through onApplyWindowInsets, whose fitSystemWindows fallback dispatches back here.
+        val applied = WindowInsetsCompat.toWindowInsetsCompat(insets, this)
+        // Consumed insets still reach the items as zero, clearing margins and nested containers.
+        val received = if (applied.isConsumed) Insets.NONE else applied.getInsets(SAFE_AREA_TYPES)
+        applyInsetsToFrames(if (applied.isConsumed) NO_INSETS else applied, received)
+        return insets
+    }
 
-            var constraintsChanged = false
-            for (i in 0 until childCount) {
-                // Only the item frames below -- a `backgrounds` layer has no constraints to inset.
-                val child = getChildAt(i).takeUnless(videoBackgrounds::contains) as? ViewGroup
-                    ?: continue
-                val shouldIgnoreSafeArea = frameShouldIgnoreSafeArea[child.id, false]
-                if (shouldIgnoreSafeArea) {
-                    ViewCompat.dispatchApplyWindowInsets(child, applied)
+    /**
+     * Dispatches to each item frame [received] kept on its `pass_on` edges, and sets its margin to
+     * its own plus [received] on its respected edges.
+     *
+     * @param applied the insets this view received, which the item frames' insets are built from.
+     * @param received the safe-area insets on each physical edge.
+     */
+    private fun applyInsetsToFrames(applied: WindowInsetsCompat, received: Insets) {
+        val isRtl = layoutDirection == View.LAYOUT_DIRECTION_RTL
+        var constraintsChanged = false
+        for (i in 0 until childCount) {
+            // Only the item frames below -- a `backgrounds` layer has no constraints to inset.
+            val child = getChildAt(i).takeUnless(videoBackgrounds::contains) as? ViewGroup
+                ?: continue
+            val modes = frameSafeAreaModes[child.id] ?: continue
+
+            val handed = WindowInsetsCompat.Builder(applied)
+                .setInsets(SAFE_AREA_TYPES, modes.passedOnOf(received, isRtl))
+                .build()
+            ViewCompat.dispatchApplyWindowInsets(child, handed)
+
+            val respected = modes.respectedOf(received, isRtl)
+            if (respected != Insets.NONE || framesInsetMargined[child.id]) {
+                // The margin's start and end take the physical insets' sides in the layout's direction.
+                val marginInsets = if (isRtl) {
+                    Insets.of(respected.right, respected.top, respected.left, respected.bottom)
                 } else {
-                    ViewCompat.dispatchApplyWindowInsets(child, applied.inset(insets))
-                    // Handle insets by adding onto the child frame's margins.
-                    val margin = frameMargins[child.id]
-                    constraintBuilder.margin(margin, insets, child.id)
-                    constraintsChanged = true
+                    respected
                 }
+                constraintBuilder.margin(frameMargins[child.id], marginInsets, child.id)
+                framesInsetMargined.put(child.id, respected != Insets.NONE)
+                constraintsChanged = true
             }
-            if (constraintsChanged) {
-                constraintBuilder.build().applyTo(this@ContainerLayoutView)
-            }
-            return applied.inset(insets)
+        }
+        if (constraintsChanged) {
+            constraintBuilder.build().applyTo(this)
         }
     }
 
@@ -707,5 +732,10 @@ internal class ContainerLayoutView(
     private companion object {
         /** `SparseArray` default for "the percent solve didn't run for this frame". */
         const val NO_RESOLVED_WIDTH = -1
+
+        /** Insets of zero on every safe-area edge. */
+        val NO_INSETS: WindowInsetsCompat = WindowInsetsCompat.Builder()
+            .setInsets(SAFE_AREA_TYPES, Insets.NONE)
+            .build()
     }
 }

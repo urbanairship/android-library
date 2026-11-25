@@ -269,13 +269,13 @@ internal class SceneScreenshotTest(
         return when (val presentation = layout.presentation) {
             is ModalPresentation -> {
                 val placement = presentation.getResolvedPlacement(themed)
-                val view = ModalView(themed, model, presentation, environment(placement.shouldIgnoreSafeArea()))
+                val view = ModalView(themed, model, presentation, environment(placement.extendsUnderAnyEdge()))
                 Target(view, metrics.widthPixels, metrics.heightPixels)
             }
 
             is BannerPresentation -> {
                 val placement = presentation.getResolvedPlacement(themed)
-                val view = ThomasBannerView(themed, model, presentation, environment(placement.shouldIgnoreSafeArea()))
+                val view = ThomasBannerView(themed, model, presentation, environment(placement.extendsUnderAnyEdge()))
                 Target(view, metrics.widthPixels, metrics.heightPixels)
             }
 

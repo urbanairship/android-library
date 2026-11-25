@@ -14,11 +14,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.annotation.RestrictTo
 import androidx.appcompat.app.AppCompatActivity
 import androidx.constraintlayout.widget.ConstraintLayout
-import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat.setDecorFitsSystemWindows
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.updatePadding
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import com.urbanairship.UALog
@@ -127,7 +124,7 @@ public class ModalActivity : AppCompatActivity() {
             modelEnvironment.seedEnvironment(window.decorView, modalFrame())
             placement = presentation.getResolvedPlacement(this, modelEnvironment.environmentConditionValues)
 
-            handleIgnoreSafeAreas(placement.shouldIgnoreSafeArea())
+            handleEdgeToEdge(drawsEdgeToEdge(placement))
 
             val model = viewModel.getOrCreateModel(args.payload.view, modelEnvironment)
 
@@ -139,7 +136,7 @@ public class ModalActivity : AppCompatActivity() {
                 args.inAppActivityMonitor,
                 args.webViewClientFactory,
                 args.imageCache,
-                placement.shouldIgnoreSafeArea(),
+                placement.extendsUnderAnyEdge(),
                 args.payload.version,
                 receivesKeysWithoutFocus = true
             )
@@ -166,55 +163,8 @@ public class ModalActivity : AppCompatActivity() {
                 window.returnTransition = TransitionFactory.modalTransition(it.exit, view.frameView, view.shadeView)
             }
 
-            ViewCompat.setOnApplyWindowInsetsListener(view) { v, windowInsets ->
-                val systemBarInsets = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
-                val imeInsets = windowInsets.getInsets(WindowInsetsCompat.Type.ime())
-                val ignoreSafeArea = placement.shouldIgnoreSafeArea()
-
-                when {
-                    ignoreSafeArea -> {
-                        // Extend edge-to-edge for system bars, but keep content above the IME.
-                        v.updatePadding(
-                            top = 0,
-                            bottom = imeInsets.bottom,
-                            left = 0,
-                            right = 0
-                        )
-                        view.applyKeyboardInset(imeInsets.bottom)
-                        // Subtract IME from the system-bar bottom so children respecting
-                        // safe areas don't re-apply navbar padding inside the IME region.
-                        val adjustedSystemBars = Insets.of(
-                            systemBarInsets.left,
-                            systemBarInsets.top,
-                            systemBarInsets.right,
-                            maxOf(0, systemBarInsets.bottom - imeInsets.bottom)
-                        )
-                        WindowInsetsCompat.Builder(windowInsets)
-                            .setInsets(WindowInsetsCompat.Type.systemBars(), adjustedSystemBars)
-                            .build()
-                    }
-                    isAtLeastApi28 -> {
-                        // Absorb system-bar and IME insets as padding on the ModalView.
-                        // The modalFrame uses MATCH_CONSTRAINT, so it naturally fills the
-                        // remaining inner area without any margin gymnastics.
-                        v.updatePadding(
-                            top = systemBarInsets.top,
-                            bottom = maxOf(systemBarInsets.bottom, imeInsets.bottom),
-                            left = systemBarInsets.left,
-                            right = systemBarInsets.right
-                        )
-                        view.applyKeyboardInset(imeInsets.bottom)
-                        WindowInsetsCompat.CONSUMED
-                    }
-                    else -> {
-                        // API 27 and below: enableEdgeToEdge + setDecorFitsSystemWindows(true)
-                        // means the decor absorbs system-bar insets AND adjustResize shrinks
-                        // the window when the IME shows. ModalView handles the resulting
-                        // size change via onSizeChanged().
-                        v.updatePadding(0, 0, 0, 0)
-                        WindowInsetsCompat.CONSUMED
-                    }
-                }
+            ViewCompat.setOnApplyWindowInsetsListener(view) { _, windowInsets ->
+                view.applySafeArea(windowInsets, fitsDecor = !drawsEdgeToEdge(placement) && !isAtLeastApi28)
             }
 
             ViewCompat.requestApplyInsets(view)
@@ -323,13 +273,17 @@ public class ModalActivity : AppCompatActivity() {
         }
     }
 
-    private fun handleIgnoreSafeAreas(shouldIgnoreSafeArea: Boolean) {
+    /** True when the window must reach under the system bars: the frame is sized in the window, or an edge extends. */
+    private fun drawsEdgeToEdge(placement: ModalPlacement): Boolean =
+        placement.safeArea.isWindow || placement.extendsUnderAnyEdge()
+
+    private fun handleEdgeToEdge(drawsEdgeToEdge: Boolean) {
         when {
-            // If we're ignoring safe area and on API 34 or below, make the system bars transparent.
-            shouldIgnoreSafeArea && !isAtLeastApi35 -> transparentSystemBars()
+            // On API 34 or below the system bars are opaque unless made transparent.
+            drawsEdgeToEdge && !isAtLeastApi35 -> transparentSystemBars()
             // AppCompat decor on API 27 and below doesn't truly go edge-to-edge with a translucent
             // window. We'll let the platform keep us in the safe area.
-            !shouldIgnoreSafeArea && !isAtLeastApi28 -> setDecorFitsSystemWindows(window, true)
+            !drawsEdgeToEdge && !isAtLeastApi28 -> setDecorFitsSystemWindows(window, true)
         }
     }
 
@@ -349,3 +303,4 @@ public class ModalActivity : AppCompatActivity() {
         private const val KEY_DISPLAY_TIME = "display_time"
     }
 }
+

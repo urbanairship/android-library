@@ -1,0 +1,171 @@
+/* Copyright Airship and Contributors */
+package com.urbanairship.android.layout.property
+
+import androidx.annotation.RestrictTo
+import androidx.core.graphics.Insets
+import androidx.core.view.WindowInsetsCompat
+import com.urbanairship.json.JsonMap
+import com.urbanairship.json.JsonValue
+
+/** The window inset types that make up the safe area: the system bars and the display cutout. */
+internal val SAFE_AREA_TYPES: Int
+    get() = WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+
+/**
+ * What a frame does with one edge's unsafe area.
+ *
+ * @property RESPECT the frame stays out of it and hands its children nothing for the edge.
+ * @property PASS_ON the frame may extend under it and hands its children the inset it received.
+ * @property IGNORE the frame may extend under it and hands its children nothing for the edge.
+ * @hide
+ */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public enum class SafeAreaMode(internal val value: String) {
+    RESPECT("respect"),
+    PASS_ON("pass_on"),
+    IGNORE("ignore");
+
+    internal companion object {
+        /** Returns the mode named [value], or null when it names none. */
+        fun from(value: JsonValue): SafeAreaMode? = entries.firstOrNull { it.value == value.string }
+    }
+}
+
+/**
+ * A `safe_area_insets` setting.
+ *
+ * @hide
+ */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public sealed class SafeAreaInsets {
+
+    /**
+     * A fixed mode for each edge.
+     *
+     * [start] and [end] are the leading and trailing edges, so they swap sides in a right-to-left
+     * layout.
+     */
+    public data class Edges(
+        val top: SafeAreaMode = SafeAreaMode.RESPECT,
+        val bottom: SafeAreaMode = SafeAreaMode.RESPECT,
+        val start: SafeAreaMode = SafeAreaMode.RESPECT,
+        val end: SafeAreaMode = SafeAreaMode.RESPECT
+    ) : SafeAreaInsets() {
+
+        /** True when at least one edge may extend under its unsafe area. */
+        val extendsUnderAnyEdge: Boolean
+            get() = listOf(top, bottom, start, end).any { it != SafeAreaMode.RESPECT }
+
+        /** Returns [insets] kept on the respected edges and zeroed on the others. */
+        internal fun respectedOf(insets: Insets, isRtl: Boolean): Insets =
+            keep(insets, isRtl) { it == SafeAreaMode.RESPECT }
+
+        /** Returns [insets] kept on the `pass_on` edges and zeroed on the others. */
+        internal fun passedOnOf(insets: Insets, isRtl: Boolean): Insets =
+            keep(insets, isRtl) { it == SafeAreaMode.PASS_ON }
+
+        /** Returns the mode of the physical left edge, which is [end] in a right-to-left layout. */
+        internal fun left(isRtl: Boolean): SafeAreaMode = if (isRtl) end else start
+
+        /** Returns the mode of the physical right edge, which is [start] in a right-to-left layout. */
+        internal fun right(isRtl: Boolean): SafeAreaMode = if (isRtl) start else end
+
+        private fun keep(insets: Insets, isRtl: Boolean, test: (SafeAreaMode) -> Boolean): Insets = Insets.of(
+            if (test(left(isRtl))) insets.left else 0,
+            if (test(top)) insets.top else 0,
+            if (test(right(isRtl))) insets.right else 0,
+            if (test(bottom)) insets.bottom else 0
+        )
+    }
+
+    /** Modes a placement decides per edge from its declared position and size. */
+    public object Auto : SafeAreaInsets()
+
+    /** @hide */
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    public companion object {
+        private const val KEY_TYPE = "type"
+        private const val KEY_MODE = "mode"
+        private const val KEY_TOP = "top"
+        private const val KEY_BOTTOM = "bottom"
+        private const val KEY_START = "start"
+        private const val KEY_END = "end"
+        private const val TYPE_ALL = "all"
+        private const val TYPE_PER_EDGE = "per_edge"
+        private const val TYPE_AUTO = "auto"
+
+        /**
+         * Returns the modes `ignore_safe_area: [ignore]` means: every edge passes on, or every
+         * edge is respected.
+         *
+         * @param ignore the `ignore_safe_area` value, false when absent.
+         * @return the same mode on all four edges.
+         */
+        @JvmStatic
+        public fun of(ignore: Boolean): Edges = all(if (ignore) SafeAreaMode.PASS_ON else SafeAreaMode.RESPECT)
+
+        private fun all(mode: SafeAreaMode) = Edges(mode, mode, mode, mode)
+
+        /**
+         * Returns the setting in [json], or null when this version doesn't understand it.
+         *
+         * An unknown `type`, or an unknown mode on any edge, makes the whole setting absent so the
+         * boolean applies. A missing `mode` or a missing edge is `respect`.
+         *
+         * @param json the `safe_area_insets` value, or null when absent.
+         * @return the setting, or null.
+         */
+        @JvmStatic
+        public fun fromJson(json: JsonValue?): SafeAreaInsets? {
+            val map: JsonMap = json?.map ?: return null
+            return when (map.opt(KEY_TYPE).string) {
+                TYPE_ALL -> mode(map, KEY_MODE)?.let(::all)
+                TYPE_PER_EDGE -> Edges(
+                    top = mode(map, KEY_TOP) ?: return null,
+                    bottom = mode(map, KEY_BOTTOM) ?: return null,
+                    start = mode(map, KEY_START) ?: return null,
+                    end = mode(map, KEY_END) ?: return null
+                )
+                TYPE_AUTO -> Auto
+                else -> null
+            }
+        }
+
+        /** Returns the mode at [key], respect when missing, or null when it names no mode. */
+        private fun mode(map: JsonMap, key: String): SafeAreaMode? {
+            val value = map[key] ?: return SafeAreaMode.RESPECT
+            return SafeAreaMode.from(value)
+        }
+    }
+}
+
+/**
+ * The region a placement's percent sizes, min and max sizes, position and margin resolve in.
+ *
+ * @hide
+ */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public enum class SizeRelativeTo(internal val value: String) {
+    /** The whole window. */
+    WINDOW("window"),
+
+    /** The window less its safe-area insets. */
+    SAFE_AREA("safe_area");
+
+    /** @hide */
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    public companion object {
+        /**
+         * Returns the region in a `size_relative_to` value, or null when absent or of a type this
+         * version doesn't understand.
+         *
+         * @param json the `size_relative_to` value, or null when absent.
+         * @return the region, or null.
+         */
+        @JvmStatic
+        public fun fromJson(json: JsonValue?): SizeRelativeTo? {
+            val type = json?.map?.opt("type")?.string ?: return null
+            return entries.firstOrNull { it.value == type }
+        }
+    }
+}

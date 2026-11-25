@@ -12,6 +12,7 @@ import android.os.Build
 import android.transition.TransitionManager
 import android.view.KeyEvent
 import android.view.View
+import android.view.WindowInsets
 import androidx.annotation.RestrictTo
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.MATCH_CONSTRAINT
@@ -24,8 +25,11 @@ import com.urbanairship.android.layout.environment.ViewEnvironment
 import com.urbanairship.android.layout.model.AnyModel
 import com.urbanairship.android.layout.property.BannerTransition
 import com.urbanairship.android.layout.property.ConstrainedSize
+import com.urbanairship.android.layout.property.HorizontalPosition
+import com.urbanairship.android.layout.property.SAFE_AREA_TYPES
 import com.urbanairship.android.layout.property.Shadow
 import com.urbanairship.android.layout.property.VerticalPosition
+import com.urbanairship.android.layout.property.toPhysicalPx
 import com.urbanairship.android.layout.util.ConstraintSetBuilder
 import com.urbanairship.android.layout.util.LayoutUtils
 import com.urbanairship.android.layout.util.ResourceUtils
@@ -146,53 +150,67 @@ public class ThomasBannerView internal constructor(
 
         applySizeConstraints()
 
-        // A single listener drives inset handling for both branches. It recomputes from the root
-        // window insets (see applyWindowInsets) rather than trusting the dispatched value, so the
-        // result is identical across API levels (pre-30 real consumption vs 30+ no-op) and whether
-        // the host app is edge-to-edge or not. The incoming insets are returned unchanged so we
-        // never affect the host's own views.
-        ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
-            applyWindowInsets()
-            insets
-        }
-
         animateIn(frame)
     }
 
+    /** The insets the host last dispatched to the banner, the most a `pass_on` edge can hand down. */
+    private var receivedInsets: WindowInsetsCompat? = null
+
     /**
-     * Applies window insets from the canonical, consumption-independent source
-     * ([ViewCompat.getRootWindowInsets]), so behavior is consistent on every supported API and
-     * regardless of the host's edge-to-edge state.
+     * Applies window insets to the banner and hands its frame what the placement passes on.
      *
-     * - Safe-area banners: pad only the pinned edge (plus horizontal system-bar/cutout insets, plus
-     *   the IME for a bottom banner). The subtree is intentionally not re-dispatched, since the
-     *   whole banner is already inside the safe area.
-     * - Ignore-safe-area banners: leave the frame edge-to-edge, but hand the Thomas subtree the same
-     *   canonical insets so nested items that respect the safe area behave the same everywhere.
+     * The frame receives insets only from [applyWindowInsets]; letting `ViewGroup` forward them too
+     * would hand it every inset whatever its edge's mode.
+     *
+     * @param insets the insets the host dispatched to the banner.
+     * @return [insets] unconsumed, so the host's other views still receive them.
+     */
+    override fun dispatchApplyWindowInsets(insets: WindowInsets): WindowInsets {
+        receivedInsets = WindowInsetsCompat.toWindowInsetsCompat(insets, this)
+        applyWindowInsets()
+        return insets
+    }
+
+    /**
+     * Pads the banner off the edges it keeps clear and dispatches to its frame what each edge hands down.
+     *
+     * Only the edges the banner is anchored to are kept clear: a top banner's top, a bottom banner's
+     * bottom, a start or end banner's own side, and neither side of a centred axis. An anchored
+     * edge is padded by its inset, read from [ViewCompat.getRootWindowInsets] so it doesn't depend
+     * on what the host consumed, when the edge is respected or the region is the safe area. A
+     * padded bottom also clears the IME.
      */
     private fun applyWindowInsets() {
         val insets = ViewCompat.getRootWindowInsets(this) ?: return
 
         // The placement shown, not the view environment's, which a condition can't change.
-        if (resolvedPlacement().shouldIgnoreSafeArea()) {
-            // A switch from a placement that padded leaves no padding behind.
-            updatePadding(left = 0, top = 0, right = 0, bottom = 0)
-            bannerFrame?.let { ViewCompat.dispatchApplyWindowInsets(it, insets) }
-            return
-        }
-
-        val bars = insets.getInsets(
-            WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
-        )
+        val placement = resolvedPlacement()
+        val safeArea = placement.safeArea
+        val bars = insets.getInsets(SAFE_AREA_TYPES)
         val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
-        val isTop = bannerPosition == VerticalPosition.TOP
-        val isBottom = bannerPosition == VerticalPosition.BOTTOM
+        val isRtl = layoutDirection == View.LAYOUT_DIRECTION_RTL
+        val horizontal = placement.position.horizontal
+        val vertical = placement.position.vertical
+        val leading = if (isRtl) HorizontalPosition.END else HorizontalPosition.START
+        val trailing = if (isRtl) HorizontalPosition.START else HorizontalPosition.END
+        val respected = safeArea.modes.respectedOf(bars, isRtl)
+        val region = safeArea.regionOffset(bars)
+        fun clear(isAnchored: Boolean, respectedInset: Int, regionInset: Int) =
+            if (isAnchored) maxOf(respectedInset, regionInset) else 0
+        val bottom = clear(vertical == VerticalPosition.BOTTOM, respected.bottom, region.bottom)
         updatePadding(
-            top = if (isBottom) 0 else bars.top,
-            bottom = if (isTop) 0 else maxOf(bars.bottom, ime.bottom),
-            left = bars.left,
-            right = bars.right
+            left = clear(horizontal == leading, respected.left, region.left),
+            top = clear(vertical == VerticalPosition.TOP, respected.top, region.top),
+            right = clear(horizontal == trailing, respected.right, region.right),
+            bottom = if (bottom > 0) maxOf(bottom, ime.bottom) else 0
         )
+
+        val received = receivedInsets ?: WindowInsetsCompat.Builder().build()
+        val handed = safeArea.handed(
+            received.getInsets(SAFE_AREA_TYPES), placement.margin.toPhysicalPx(context, isRtl), isRtl
+        )
+        val handedInsets = WindowInsetsCompat.Builder(received).setInsets(SAFE_AREA_TYPES, handed).build()
+        bannerFrame?.let { ViewCompat.dispatchApplyWindowInsets(it, handedInsets) }
     }
 
     override fun onAttachedToWindow() {
@@ -260,14 +278,13 @@ public class ThomasBannerView internal constructor(
         val size = placement.size
         val margin = placement.margin
 
-        val ignoreSafeArea = placement.shouldIgnoreSafeArea()
+        val relativeToWindow = placement.safeArea.isWindow
 
-        // Percent base for the overflow/fitting math: the full window. Note that
-        // ConstraintLayout's constrainPercent* sizing is parent-relative, so this base only
-        // matches the frame's actual percent sizing when the banner host fills the window.
+        // Percent base: the region `size_relative_to` names. A 100% size spans the parent less
+        // its padding instead, see ConstraintSetBuilder.width.
         val window = ResourceUtils.getWindowPixels(context, this)
-        val windowWidthPx = window.width(ignoreSafeArea)
-        val windowHeightPx = window.height(ignoreSafeArea)
+        val windowWidthPx = window.width(relativeToWindow)
+        val windowHeightPx = window.height(relativeToWindow)
 
         // Overflow bound / fitted-size target: window minus the frame's outer margins.
         val horizontalMargin = (margin?.start ?: 0) + (margin?.end ?: 0)
@@ -283,8 +300,8 @@ public class ThomasBannerView internal constructor(
 
         ConstraintSetBuilder.newBuilder(context, this)
             .position(placement.position.asPosition(), viewId)
-            .width(size, ignoreSafeArea, viewId, margin = margin)
-            .height(size, ignoreSafeArea, viewId, margin = margin)
+            .width(size, relativeToWindow, viewId, margin = margin)
+            .height(size, relativeToWindow, viewId, margin = margin)
             .aspectRatioWithinBounds(
                 size = size,
                 viewId = viewId,
@@ -292,7 +309,7 @@ public class ThomasBannerView internal constructor(
                 windowHeightPx = windowHeightPx,
                 availableWidthPx = availableWidthPx,
                 availableHeightPx = availableHeightPx,
-                ignoreSafeArea = ignoreSafeArea
+                ignoreSafeArea = relativeToWindow
             )
             .margin(margin, viewId)
             .build()
@@ -327,9 +344,9 @@ public class ThomasBannerView internal constructor(
         val placement = resolvedPlacement()
         // A configuration change can select another placement too; the host reads its edge and transition.
         onPlacementChanged?.invoke(placement)
-        val ignoreSafeArea = placement.shouldIgnoreSafeArea()
+        val relativeToWindow = placement.safeArea.isWindow
         val window = ResourceUtils.getWindowPixels(context, this)
-        if (window.width(ignoreSafeArea) != lastWindowWidth || window.height(ignoreSafeArea) != lastWindowHeight) {
+        if (window.width(relativeToWindow) != lastWindowWidth || window.height(relativeToWindow) != lastWindowHeight) {
             applySizeConstraints()
         }
     }

@@ -12,6 +12,7 @@ import androidx.annotation.Dimension
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import com.urbanairship.android.layout.property.SAFE_AREA_TYPES
 import com.urbanairship.android.layout.property.Orientation
 import com.urbanairship.android.layout.property.WindowSize
 import com.urbanairship.json.JsonException
@@ -98,10 +99,10 @@ public object ResourceUtils {
     }
 
     /**
-     * Returns the window's width in pixels, with or without the system bars.
+     * Returns the window's width in pixels, with or without the unsafe area.
      *
      * @param context a context of the activity whose window is measured.
-     * @param ignoreSafeArea true for the whole window, false for the window less its system bars.
+     * @param ignoreSafeArea true for the whole window, false for the window less its system bars and display cutout.
      * @param view a view in that window; below API 30 the window is read through it, see [getWindowPixels].
      * @return the width in pixels.
      */
@@ -110,10 +111,10 @@ public object ResourceUtils {
         getWindowPixels(context, view).width(ignoreSafeArea)
 
     /**
-     * Returns the window's height in pixels, with or without the system bars.
+     * Returns the window's height in pixels, with or without the unsafe area.
      *
      * @param context a context of the activity whose window is measured.
-     * @param ignoreSafeArea true for the whole window, false for the window less its system bars.
+     * @param ignoreSafeArea true for the whole window, false for the window less its system bars and display cutout.
      * @param view a view in that window; below API 30 the window is read through it, see [getWindowPixels].
      * @return the height in pixels.
      */
@@ -122,7 +123,7 @@ public object ResourceUtils {
         getWindowPixels(context, view).height(ignoreSafeArea)
 
     /**
-     * Returns the window's size in pixels, with and without its system bars, from one lookup.
+     * Returns the window's size in pixels, with and without its system bars and display cutout, from one lookup.
      *
      * Below API 30 there's no window-metrics API, so the window is read through [view]: its root
      * view's size and its root insets. `displayMetrics` is no substitute there, as it already
@@ -131,28 +132,28 @@ public object ResourceUtils {
      *
      * @param context a context of the activity whose window is measured.
      * @param view a view in that window, or null where none is available.
-     * @return the window's size with and without its system bars.
+     * @return the window's size with and without its system bars and display cutout.
      */
     internal fun getWindowPixels(context: Context, view: View? = null): WindowPixels {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
             val metrics = windowManager.currentWindowMetrics
-            val systemBars = metrics.windowInsets
-                .getInsetsIgnoringVisibility(WindowInsets.Type.systemBars())
+            val unsafe = metrics.windowInsets
+                .getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
             return WindowPixels.of(
-                metrics.bounds.width(), metrics.bounds.height(), Insets.toCompatInsets(systemBars)
+                metrics.bounds.width(), metrics.bounds.height(), Insets.toCompatInsets(unsafe)
             )
         }
 
         val root = view?.takeIf { it.isAttachedToWindow }?.rootView
             ?.takeIf { it.width > 0 && it.height > 0 }
-        val systemBars = view?.let(ViewCompat::getRootWindowInsets)
-            ?.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.systemBars())
-        if (root == null || systemBars == null) {
+        val unsafe = view?.let(ViewCompat::getRootWindowInsets)
+            ?.getInsetsIgnoringVisibility(SAFE_AREA_TYPES)
+        if (root == null || unsafe == null) {
             val metrics = context.resources.displayMetrics
             return WindowPixels.of(metrics.widthPixels, metrics.heightPixels, Insets.NONE)
         }
-        return WindowPixels.of(root.width, root.height, systemBars)
+        return WindowPixels.of(root.width, root.height, unsafe)
     }
 
     private fun readStream(inputStream: InputStream): String {
