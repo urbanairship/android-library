@@ -127,7 +127,7 @@ public class ContainerSafeAreaInsetsTest {
 
     @Test
     public fun testPerEdgeExtendsOnlyTheEdgesNotRespected() {
-        val rig = rig(item(""","ignore_safe_area": false, "safe_area_insets": {"type": "per_edge", "top": "pass_on", "end": "pass_on"}"""))
+        val rig = rig(item(""","ignore_safe_area": false, "safe_area_insets": {"type": "per_edge", "top": "pass_on", "bottom": "respect", "start": "respect", "end": "pass_on"}"""))
         rig.dispatch(insets)
 
         val frame = rig.view.getChildAt(0)
@@ -138,7 +138,7 @@ public class ContainerSafeAreaInsetsTest {
 
     @Test
     public fun testSafeAreaInsetsWinOverTheBoolean() {
-        val rig = rig(item(""","ignore_safe_area": true, "safe_area_insets": {"type": "per_edge", "bottom": "pass_on"}"""))
+        val rig = rig(item(""","ignore_safe_area": true, "safe_area_insets": {"type": "per_edge", "top": "respect", "bottom": "pass_on", "start": "respect", "end": "respect"}"""))
         rig.dispatch(insets)
 
         val frame = rig.view.getChildAt(0)
@@ -150,7 +150,7 @@ public class ContainerSafeAreaInsetsTest {
     @Test
     public fun testStartAndEndAreTheLeadingAndTrailingEdgesRightToLeft() {
         // The right edge leads in right-to-left, so ignoring `start` frees the right inset.
-        val rig = rig(item(""","safe_area_insets": {"type": "per_edge", "start": "pass_on"}"""), rtl = true)
+        val rig = rig(item(""","safe_area_insets": {"type": "per_edge", "top": "respect", "bottom": "respect", "start": "pass_on", "end": "respect"}"""), rtl = true)
         rig.dispatch(insets)
 
         val frame = rig.view.getChildAt(0)
@@ -160,7 +160,7 @@ public class ContainerSafeAreaInsetsTest {
 
     @Test
     public fun testTheTrailingEdgeIsTheLeftOneRightToLeft() {
-        val rig = rig(item(""","safe_area_insets": {"type": "per_edge", "end": "ignore"}"""), rtl = true)
+        val rig = rig(item(""","safe_area_insets": {"type": "per_edge", "top": "respect", "bottom": "respect", "start": "respect", "end": "ignore"}"""), rtl = true)
         rig.dispatch(insets)
 
         val frame = rig.view.getChildAt(0)
@@ -227,7 +227,7 @@ public class ContainerSafeAreaInsetsTest {
         {
           "position": {"horizontal": "center", "vertical": "center"},
           "size": {"width": "100%", "height": "100%"},
-          "safe_area_insets": {"type": "per_edge", "top": "$parentTop"},
+          "safe_area_insets": {"type": "per_edge", "top": "$parentTop", "bottom": "respect", "start": "respect", "end": "respect"},
           "view": {
             "type": "container",
             "items": [{

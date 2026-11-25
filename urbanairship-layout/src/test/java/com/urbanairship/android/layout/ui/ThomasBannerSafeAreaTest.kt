@@ -229,7 +229,7 @@ public class ThomasBannerSafeAreaTest {
     @Test
     public fun testMixedModesInTheWindowHandTheSceneOnlyThePassedOnEdges() {
         val banner = banner(
-            """"safe_area_insets": {"type": "per_edge", "top": "pass_on", "start": "ignore"},
+            """"safe_area_insets": {"type": "per_edge", "top": "pass_on", "bottom": "respect", "start": "ignore", "end": "respect"},
                "size_relative_to": {"type": "window"}"""
         )
 
@@ -248,7 +248,7 @@ public class ThomasBannerSafeAreaTest {
 
     @Test
     public fun testPassOnInTheSafeAreaIsPlacedInsideItAndHandsNothingThere() {
-        val banner = banner(""""safe_area_insets": {"type": "per_edge", "top": "pass_on"}""")
+        val banner = banner(""""safe_area_insets": {"type": "per_edge", "top": "pass_on", "bottom": "respect", "start": "respect", "end": "respect"}""")
 
         assertEquals(Insets.of(0, 50, 0, 0), padding(banner))
         assertEquals(0, item(banner).top)

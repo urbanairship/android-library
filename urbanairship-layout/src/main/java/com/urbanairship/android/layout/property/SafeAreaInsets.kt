@@ -97,7 +97,7 @@ public sealed class SafeAreaInsets {
             /**
              * Returns the `all` or `per_edge` setting in [json], or null when absent.
              *
-             * A missing `mode` or a missing edge is `respect`.
+             * A missing `mode` is `respect`; `per_edge` requires all four edges.
              *
              * @param json the `safe_area_insets` value, or null when absent.
              * @return the setting, or null.
@@ -108,10 +108,10 @@ public sealed class SafeAreaInsets {
                 return when (val type = map.requireField<String>(KEY_TYPE)) {
                     TYPE_ALL -> mode(map, KEY_MODE).let { Edges(it, it, it, it) }
                     TYPE_PER_EDGE -> Edges(
-                        top = mode(map, KEY_TOP),
-                        bottom = mode(map, KEY_BOTTOM),
-                        start = mode(map, KEY_START),
-                        end = mode(map, KEY_END)
+                        top = SafeAreaMode.from(map.requireField(KEY_TOP)),
+                        bottom = SafeAreaMode.from(map.requireField(KEY_BOTTOM)),
+                        start = SafeAreaMode.from(map.requireField(KEY_START)),
+                        end = SafeAreaMode.from(map.requireField(KEY_END))
                     )
                     else -> throw JsonException("Unknown safe_area_insets type: $type")
                 }

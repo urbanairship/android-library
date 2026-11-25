@@ -37,8 +37,8 @@ public class SafeAreaInsetsTest {
     }
 
     @Test
-    public fun testPerEdgeTakesEachEdgeAndRespectsTheMissingOnes() {
-        val parsed = SafeAreaInsets.fromJson(json("""{"type": "per_edge", "top": "pass_on", "end": "ignore"}"""))
+    public fun testPerEdgeTakesEachEdge() {
+        val parsed = SafeAreaInsets.fromJson(json("""{"type": "per_edge", "top": "pass_on", "bottom": "respect", "start": "respect", "end": "ignore"}"""))
 
         assertEquals(SafeAreaInsets.Edges(top = PASS_ON, bottom = RESPECT, start = RESPECT, end = IGNORE), parsed)
     }
@@ -88,7 +88,7 @@ public class SafeAreaInsetsTest {
 
     @Test
     public fun testSafeAreaInsetsWinOverTheBoolean() {
-        val placement = modal("""$card, "ignore_safe_area": true, "safe_area_insets": {"type": "per_edge", "top": "ignore"}""")
+        val placement = modal("""$card, "ignore_safe_area": true, "safe_area_insets": {"type": "per_edge", "top": "ignore", "bottom": "respect", "start": "respect", "end": "respect"}""")
 
         assertEquals(SafeAreaInsets.Edges(top = IGNORE), placement.safeArea.modes)
         assertEquals("the region still follows the boolean", SizeRelativeTo.WINDOW, placement.safeArea.sizeRelativeTo)
