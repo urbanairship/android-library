@@ -11,7 +11,6 @@ import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.inputmethod.EditorInfo
-import android.view.inputmethod.InputConnection
 import android.widget.AdapterView
 import android.widget.LinearLayout
 import android.widget.Spinner
@@ -165,6 +164,9 @@ internal class TextInputView(
             it.background = null
             it.clipToOutline = true
             it.id = model.editTextViewId
+            // Set on the EditText, which the IME connects to, so a phone in landscape keeps the layout visible.
+            it.imeOptions = it.imeOptions or
+                (EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI)
         }
     }
 
@@ -197,12 +199,6 @@ internal class TextInputView(
                 override fun onNothingSelected(p0: AdapterView<*>?) { }
             }
         }
-    }
-
-    override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
-        outAttrs.imeOptions = outAttrs.imeOptions or
-                (EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI)
-        return super.onCreateInputConnection(outAttrs)
     }
 
     override fun taps(): Flow<Unit> = clicksChannel.receiveAsFlow()
