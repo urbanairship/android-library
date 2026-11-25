@@ -63,7 +63,7 @@ public data class PlacementSafeArea internal constructor(
         /**
          * Returns how a placement treats the safe area.
          *
-         * A recognized [safeAreaInsets] wins over [ignoreSafeArea]; without one, `true` passes on
+         * A [safeAreaInsets] wins over [ignoreSafeArea]; without one, `true` passes on
          * every edge and `false` respects them all. [sizeRelativeTo] defaults to the window for
          * `true` and to the safe area otherwise.
          *
@@ -73,8 +73,8 @@ public data class PlacementSafeArea internal constructor(
          * `100%`-wide banner at the top reaches the top, start and end.
          *
          * @param ignoreSafeArea the placement's `ignore_safe_area`.
-         * @param safeAreaInsets the placement's `safe_area_insets`, or null when absent or not understood.
-         * @param sizeRelativeTo the placement's `size_relative_to`, or null when absent or not understood.
+         * @param safeAreaInsets the placement's `safe_area_insets`, or null when absent.
+         * @param sizeRelativeTo the placement's `size_relative_to`, or null when absent.
          * @param size the placement's declared size.
          * @param position the placement's position; null is centred on both axes.
          * @return the resolved handling.

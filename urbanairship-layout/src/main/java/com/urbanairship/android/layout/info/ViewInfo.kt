@@ -317,7 +317,7 @@ private fun identifiable(json: JsonMap): Identifiable =
 internal interface SafeAreaAware {
     val ignoreSafeArea: Boolean
 
-    /** The item's `safe_area_insets` when this version understands it; `auto` counts as absent. */
+    /** The item's `safe_area_insets`, or null when absent. */
     val safeAreaInsets: SafeAreaInsets.Edges?
 
     /** Each edge's mode: [safeAreaInsets] when present, else [ignoreSafeArea] on all four edges. */
@@ -333,7 +333,7 @@ internal class SafeAreaAwareInfo(
 private fun safeAreaAware(json: JsonMap): SafeAreaAware =
     SafeAreaAwareInfo(
         ignoreSafeArea = json.optionalField("ignore_safe_area") ?: false,
-        safeAreaInsets = SafeAreaInsets.fromJson(json["safe_area_insets"]) as? SafeAreaInsets.Edges
+        safeAreaInsets = SafeAreaInsets.Edges.fromJson(json["safe_area_insets"])
     )
 
 internal data class ValidationAction(

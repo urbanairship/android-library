@@ -4,8 +4,10 @@ package com.urbanairship.android.layout.property
 import androidx.annotation.RestrictTo
 import androidx.core.graphics.Insets
 import androidx.core.view.WindowInsetsCompat
+import com.urbanairship.json.JsonException
 import com.urbanairship.json.JsonMap
 import com.urbanairship.json.JsonValue
+import com.urbanairship.json.requireField
 
 /** The window inset types that make up the safe area: the system bars and the display cutout. */
 internal val SAFE_AREA_TYPES: Int
@@ -26,8 +28,13 @@ public enum class SafeAreaMode(internal val value: String) {
     IGNORE("ignore");
 
     internal companion object {
-        /** Returns the mode named [value], or null when it names none. */
-        fun from(value: JsonValue): SafeAreaMode? = entries.firstOrNull { it.value == value.string }
+        /** Returns the mode named [value]. */
+        @Throws(JsonException::class)
+        fun from(value: JsonValue): SafeAreaMode {
+            val content = value.requireString()
+            return entries.firstOrNull { it.value == content }
+                ?: throw JsonException("Unknown SafeAreaMode value: $value")
+        }
     }
 }
 
@@ -76,6 +83,44 @@ public sealed class SafeAreaInsets {
             if (test(right(isRtl))) insets.right else 0,
             if (test(bottom)) insets.bottom else 0
         )
+
+        internal companion object {
+            private const val KEY_TYPE = "type"
+            private const val KEY_MODE = "mode"
+            private const val KEY_TOP = "top"
+            private const val KEY_BOTTOM = "bottom"
+            private const val KEY_START = "start"
+            private const val KEY_END = "end"
+            private const val TYPE_ALL = "all"
+            private const val TYPE_PER_EDGE = "per_edge"
+
+            /**
+             * Returns the `all` or `per_edge` setting in [json], or null when absent.
+             *
+             * A missing `mode` or a missing edge is `respect`.
+             *
+             * @param json the `safe_area_insets` value, or null when absent.
+             * @return the setting, or null.
+             */
+            @Throws(JsonException::class)
+            fun fromJson(json: JsonValue?): Edges? {
+                val map = json?.requireMap() ?: return null
+                return when (val type = map.requireField<String>(KEY_TYPE)) {
+                    TYPE_ALL -> mode(map, KEY_MODE).let { Edges(it, it, it, it) }
+                    TYPE_PER_EDGE -> Edges(
+                        top = mode(map, KEY_TOP),
+                        bottom = mode(map, KEY_BOTTOM),
+                        start = mode(map, KEY_START),
+                        end = mode(map, KEY_END)
+                    )
+                    else -> throw JsonException("Unknown safe_area_insets type: $type")
+                }
+            }
+
+            /** Returns the mode at [key], respect when missing. */
+            private fun mode(map: JsonMap, key: String): SafeAreaMode =
+                map[key]?.let(SafeAreaMode::from) ?: SafeAreaMode.RESPECT
+        }
     }
 
     /** Modes a placement decides per edge from its declared position and size. */
@@ -85,13 +130,6 @@ public sealed class SafeAreaInsets {
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
     public companion object {
         private const val KEY_TYPE = "type"
-        private const val KEY_MODE = "mode"
-        private const val KEY_TOP = "top"
-        private const val KEY_BOTTOM = "bottom"
-        private const val KEY_START = "start"
-        private const val KEY_END = "end"
-        private const val TYPE_ALL = "all"
-        private const val TYPE_PER_EDGE = "per_edge"
         private const val TYPE_AUTO = "auto"
 
         /**
@@ -107,34 +145,17 @@ public sealed class SafeAreaInsets {
         private fun all(mode: SafeAreaMode) = Edges(mode, mode, mode, mode)
 
         /**
-         * Returns the setting in [json], or null when this version doesn't understand it.
-         *
-         * An unknown `type`, or an unknown mode on any edge, makes the whole setting absent so the
-         * boolean applies. A missing `mode` or a missing edge is `respect`.
+         * Returns a placement's setting in [json]: `auto`, or the `all` and `per_edge` an item also
+         * takes. Null when absent.
          *
          * @param json the `safe_area_insets` value, or null when absent.
          * @return the setting, or null.
          */
         @JvmStatic
+        @Throws(JsonException::class)
         public fun fromJson(json: JsonValue?): SafeAreaInsets? {
-            val map: JsonMap = json?.map ?: return null
-            return when (map.opt(KEY_TYPE).string) {
-                TYPE_ALL -> mode(map, KEY_MODE)?.let(::all)
-                TYPE_PER_EDGE -> Edges(
-                    top = mode(map, KEY_TOP) ?: return null,
-                    bottom = mode(map, KEY_BOTTOM) ?: return null,
-                    start = mode(map, KEY_START) ?: return null,
-                    end = mode(map, KEY_END) ?: return null
-                )
-                TYPE_AUTO -> Auto
-                else -> null
-            }
-        }
-
-        /** Returns the mode at [key], respect when missing, or null when it names no mode. */
-        private fun mode(map: JsonMap, key: String): SafeAreaMode? {
-            val value = map[key] ?: return SafeAreaMode.RESPECT
-            return SafeAreaMode.from(value)
+            val map = json?.requireMap() ?: return null
+            return if (map.requireField<String>(KEY_TYPE) == TYPE_AUTO) Auto else Edges.fromJson(json)
         }
     }
 }
@@ -156,16 +177,17 @@ public enum class SizeRelativeTo(internal val value: String) {
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
     public companion object {
         /**
-         * Returns the region in a `size_relative_to` value, or null when absent or of a type this
-         * version doesn't understand.
+         * Returns the region in a `size_relative_to` value, or null when absent.
          *
          * @param json the `size_relative_to` value, or null when absent.
          * @return the region, or null.
          */
         @JvmStatic
+        @Throws(JsonException::class)
         public fun fromJson(json: JsonValue?): SizeRelativeTo? {
-            val type = json?.map?.opt("type")?.string ?: return null
+            val type = json?.requireMap()?.requireField<String>("type") ?: return null
             return entries.firstOrNull { it.value == type }
+                ?: throw JsonException("Unknown size_relative_to type: $type")
         }
     }
 }

@@ -49,19 +49,6 @@ public class SafeAreaInsetsTest {
     }
 
     @Test
-    public fun testAnUnknownTypeIsAbsent() {
-        assertNull(SafeAreaInsets.fromJson(json("""{"type": "diagonal", "mode": "ignore"}""")))
-        assertNull(SafeAreaInsets.fromJson(json("""{"mode": "ignore"}""")))
-        assertNull(SafeAreaInsets.fromJson(null))
-    }
-
-    @Test
-    public fun testAnUnknownModeOnAnyEdgeMakesTheWholeSettingAbsent() {
-        assertNull(SafeAreaInsets.fromJson(json("""{"type": "all", "mode": "bleed"}""")))
-        assertNull(SafeAreaInsets.fromJson(json("""{"type": "per_edge", "top": "pass_on", "bottom": "bleed"}""")))
-    }
-
-    @Test
     public fun testTheBooleanPassesOnOrRespectsAllFourEdges() {
         assertEquals(SafeAreaInsets.Edges(PASS_ON, PASS_ON, PASS_ON, PASS_ON), SafeAreaInsets.of(true))
         assertEquals(SafeAreaInsets.Edges(), SafeAreaInsets.of(false))
@@ -82,7 +69,6 @@ public class SafeAreaInsetsTest {
     public fun testParsesSizeRelativeTo() {
         assertEquals(SizeRelativeTo.WINDOW, SizeRelativeTo.fromJson(json("""{"type": "window"}""")))
         assertEquals(SizeRelativeTo.SAFE_AREA, SizeRelativeTo.fromJson(json("""{"type": "safe_area"}""")))
-        assertNull(SizeRelativeTo.fromJson(json("""{"type": "screen"}""")))
         assertNull(SizeRelativeTo.fromJson(null))
     }
 
@@ -109,20 +95,9 @@ public class SafeAreaInsetsTest {
     }
 
     @Test
-    public fun testAnUnknownSettingFallsBackToTheBoolean() {
-        val unknownType = modal("""$card, "ignore_safe_area": true, "safe_area_insets": {"type": "diagonal"}""")
-        val unknownMode = banner("""$card, "position": {"horizontal": "center", "vertical": "top"},
-            "safe_area_insets": {"type": "per_edge", "top": "bleed"}""")
-
-        assertEquals(SafeAreaInsets.of(true), unknownType.safeArea.modes)
-        assertEquals(SafeAreaInsets.of(false), unknownMode.safeArea.modes)
-    }
-
-    @Test
-    public fun testSizeRelativeToWinsOverTheBooleanAndAnUnknownTypeFallsBackToIt() {
+    public fun testSizeRelativeToWinsOverTheBoolean() {
         assertEquals(SizeRelativeTo.SAFE_AREA, modal("""$card, "ignore_safe_area": true, "size_relative_to": {"type": "safe_area"}""").safeArea.sizeRelativeTo)
         assertEquals(SizeRelativeTo.WINDOW, modal("""$card, "size_relative_to": {"type": "window"}""").safeArea.sizeRelativeTo)
-        assertEquals(SizeRelativeTo.WINDOW, modal("""$card, "ignore_safe_area": true, "size_relative_to": {"type": "screen"}""").safeArea.sizeRelativeTo)
     }
 
     @Test

@@ -291,33 +291,6 @@ public class ContainerSafeAreaInsetsTest {
     }
 
     @Test
-    public fun testAnUnknownModeFallsBackToTheBoolean() {
-        val rig = rig(item(""","ignore_safe_area": true, "safe_area_insets": {"type": "all", "mode": "bleed"}"""))
-        rig.dispatch(insets)
-
-        assertEquals(0, rig.view.getChildAt(0).top)
-    }
-
-    @Test
-    public fun testAnUnknownTypeFallsBackToTheBoolean() {
-        val rig = rig(item(""","ignore_safe_area": false, "safe_area_insets": {"type": "diagonal"}"""))
-        rig.dispatch(insets)
-
-        assertEquals(50, rig.view.getChildAt(0).top)
-    }
-
-    @Test
-    public fun testAutoOnAnItemIsAbsentSoTheBooleanApplies() {
-        val respect = rig(item(""","safe_area_insets": {"type": "auto"}"""))
-        val passOn = rig(item(""","ignore_safe_area": true, "safe_area_insets": {"type": "auto"}"""))
-        respect.dispatch(insets)
-        passOn.dispatch(insets)
-
-        assertEquals(50, respect.view.getChildAt(0).top)
-        assertEquals(0, passOn.view.getChildAt(0).top)
-    }
-
-    @Test
     public fun testTheBooleanPassesOnLikeAllPassOnRightToLeft() {
         val boolean = rig(nested(null, ignoreSafeArea = true), rtl = true)
         val setting = rig(nested("""{"type": "all", "mode": "pass_on"}"""), rtl = true)
