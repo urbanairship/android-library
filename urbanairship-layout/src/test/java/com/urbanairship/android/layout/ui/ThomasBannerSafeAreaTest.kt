@@ -281,6 +281,19 @@ public class ThomasBannerSafeAreaTest {
     }
 
     @Test
+    public fun testABottomBannerClearsTheKeyboardWhenNoBarSitsAtTheBottom() {
+        // Landscape with the navigation bar at the side.
+        val withKeyboard = WindowInsetsCompat.Builder()
+            .setInsets(WindowInsetsCompat.Type.systemBars(), Insets.of(0, 24, 48, 0))
+            .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, 200))
+            .build()
+        every { ViewCompat.getRootWindowInsets(any()) } returns withKeyboard
+
+        assertEquals(200, padding(banner(""""ignore_safe_area": false""", withKeyboard, vertical = "bottom")).bottom)
+        assertEquals(0, padding(banner(""""ignore_safe_area": true""", withKeyboard, vertical = "bottom")).bottom)
+    }
+
+    @Test
     public fun testABannerHandsTheSceneTheDisplayCutoutOnlyWhereItPassesItOn() {
         val received = WindowInsetsCompat.Builder()
             .setInsets(WindowInsetsCompat.Type.systemBars(), Insets.of(0, 50, 0, 34))

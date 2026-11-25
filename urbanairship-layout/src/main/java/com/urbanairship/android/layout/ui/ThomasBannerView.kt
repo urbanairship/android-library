@@ -26,6 +26,7 @@ import com.urbanairship.android.layout.model.AnyModel
 import com.urbanairship.android.layout.property.BannerTransition
 import com.urbanairship.android.layout.property.ConstrainedSize
 import com.urbanairship.android.layout.property.HorizontalPosition
+import com.urbanairship.android.layout.property.SafeAreaMode
 import com.urbanairship.android.layout.property.safeAreaInsets
 import com.urbanairship.android.layout.property.withSafeArea
 import com.urbanairship.android.layout.property.Shadow
@@ -179,7 +180,7 @@ public class ThomasBannerView internal constructor(
      * bottom, a start or end banner's own side, and neither side of a centred axis. An anchored
      * edge is padded by its inset, read from [ViewCompat.getRootWindowInsets] so it doesn't depend
      * on what the host consumed, when the edge is respected or the region is the safe area. A
-     * padded bottom also clears the IME.
+     * bottom kept clear also clears the IME, even where its inset is zero.
      */
     private fun applyWindowInsets() {
         val insets = ViewCompat.getRootWindowInsets(this) ?: return
@@ -199,11 +200,13 @@ public class ThomasBannerView internal constructor(
         fun clear(isAnchored: Boolean, respectedInset: Int, regionInset: Int) =
             if (isAnchored) maxOf(respectedInset, regionInset) else 0
         val bottom = clear(vertical == VerticalPosition.BOTTOM, respected.bottom, region.bottom)
+        val keepsBottomClear = vertical == VerticalPosition.BOTTOM &&
+            (safeArea.modes.bottom == SafeAreaMode.RESPECT || !safeArea.isWindow)
         updatePadding(
             left = clear(horizontal == leading, respected.left, region.left),
             top = clear(vertical == VerticalPosition.TOP, respected.top, region.top),
             right = clear(horizontal == trailing, respected.right, region.right),
-            bottom = if (bottom > 0) maxOf(bottom, ime.bottom) else 0
+            bottom = if (keepsBottomClear) maxOf(bottom, ime.bottom) else 0
         )
 
         val received = receivedInsets ?: WindowInsetsCompat.Builder().build()
