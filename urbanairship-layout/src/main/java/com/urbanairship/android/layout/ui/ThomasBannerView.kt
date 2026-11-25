@@ -153,7 +153,7 @@ public class ThomasBannerView internal constructor(
         animateIn(frame)
     }
 
-    /** The insets the host last dispatched to the banner, the most a `pass_on` edge can hand down. */
+    /** The insets the host last dispatched to the banner, the most a `cascade` edge can hand down. */
     private var receivedInsets: WindowInsetsCompat? = null
 
     /**

@@ -172,13 +172,13 @@ public class ModalSafeAreaTest {
     }
 
     @Test
-    public fun testExplicitPassOnHandsTheFullInsetInTheWindowAndNothingInTheSafeArea() {
-        val inWindow = modal("""$fullscreen, "safe_area_insets": {"type": "all", "mode": "pass_on"},
+    public fun testExplicitCascadeHandsTheFullInsetInTheWindowAndNothingInTheSafeArea() {
+        val inWindow = modal("""$fullscreen, "safe_area_insets": {"type": "all", "mode": "cascade"},
             "size_relative_to": {"type": "window"}""")
         assertEquals(Rect(0, 0, 300, 800), bounds(inWindow.frameView))
         assertEquals(50, item(inWindow).top)
 
-        val inSafeArea = modal("""$fullscreen, "safe_area_insets": {"type": "all", "mode": "pass_on"}""")
+        val inSafeArea = modal("""$fullscreen, "safe_area_insets": {"type": "all", "mode": "cascade"}""")
         assertEquals(Rect(20, 50, 290, 766), bounds(inSafeArea.frameView))
         assertEquals(0, item(inSafeArea).top)
     }
@@ -274,9 +274,9 @@ public class ModalSafeAreaTest {
         val respect = modal("""$fullscreen, "ignore_safe_area": false""", withCutout)
         assertEquals(30, respect.frameView.left)
 
-        val passOn = modal("""$fullscreen, "ignore_safe_area": true""", withCutout)
-        assertEquals(0, passOn.frameView.left)
-        assertEquals(30, item(passOn).left)
+        val cascade = modal("""$fullscreen, "ignore_safe_area": true""", withCutout)
+        assertEquals(0, cascade.frameView.left)
+        assertEquals(30, item(cascade).left)
     }
 
     @Test

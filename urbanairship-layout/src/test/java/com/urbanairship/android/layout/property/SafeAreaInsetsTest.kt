@@ -4,7 +4,7 @@ package com.urbanairship.android.layout.property
 import androidx.core.graphics.Insets
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.urbanairship.android.layout.property.SafeAreaMode.IGNORE
-import com.urbanairship.android.layout.property.SafeAreaMode.PASS_ON
+import com.urbanairship.android.layout.property.SafeAreaMode.CASCADE
 import com.urbanairship.android.layout.property.SafeAreaMode.RESPECT
 import com.urbanairship.json.JsonValue
 import org.junit.Assert.assertEquals
@@ -38,9 +38,9 @@ public class SafeAreaInsetsTest {
 
     @Test
     public fun testPerEdgeTakesEachEdge() {
-        val parsed = SafeAreaInsets.fromJson(json("""{"type": "per_edge", "top": "pass_on", "bottom": "respect", "start": "respect", "end": "ignore"}"""))
+        val parsed = SafeAreaInsets.fromJson(json("""{"type": "per_edge", "top": "cascade", "bottom": "respect", "start": "respect", "end": "ignore"}"""))
 
-        assertEquals(SafeAreaInsets.Edges(top = PASS_ON, bottom = RESPECT, start = RESPECT, end = IGNORE), parsed)
+        assertEquals(SafeAreaInsets.Edges(top = CASCADE, bottom = RESPECT, start = RESPECT, end = IGNORE), parsed)
     }
 
     @Test
@@ -50,7 +50,7 @@ public class SafeAreaInsetsTest {
 
     @Test
     public fun testTheBooleanPassesOnOrRespectsAllFourEdges() {
-        assertEquals(SafeAreaInsets.Edges(PASS_ON, PASS_ON, PASS_ON, PASS_ON), SafeAreaInsets.of(true))
+        assertEquals(SafeAreaInsets.Edges(CASCADE, CASCADE, CASCADE, CASCADE), SafeAreaInsets.of(true))
         assertEquals(SafeAreaInsets.Edges(), SafeAreaInsets.of(false))
         assertTrue(SafeAreaInsets.of(true).extendsUnderAnyEdge)
         assertFalse(SafeAreaInsets.of(false).extendsUnderAnyEdge)
@@ -58,10 +58,10 @@ public class SafeAreaInsetsTest {
 
     @Test
     public fun testStartAndEndSwapSidesRightToLeft() {
-        val edges = SafeAreaInsets.Edges(start = PASS_ON)
+        val edges = SafeAreaInsets.Edges(start = CASCADE)
 
-        assertEquals(Insets.of(20, 0, 0, 0), edges.passedOnOf(insets, isRtl = false))
-        assertEquals(Insets.of(0, 0, 10, 0), edges.passedOnOf(insets, isRtl = true))
+        assertEquals(Insets.of(20, 0, 0, 0), edges.cascadedOf(insets, isRtl = false))
+        assertEquals(Insets.of(0, 0, 10, 0), edges.cascadedOf(insets, isRtl = true))
         assertEquals(Insets.of(20, 50, 0, 34), edges.respectedOf(insets, isRtl = true))
     }
 
@@ -104,7 +104,7 @@ public class SafeAreaInsetsTest {
     public fun testAutoOnAFullscreenModalReachesEveryEdge() {
         val safeArea = modal("""$fullscreen, "safe_area_insets": {"type": "auto"}, "size_relative_to": {"type": "window"}""").safeArea
 
-        assertEquals(SafeAreaInsets.Edges(PASS_ON, PASS_ON, PASS_ON, PASS_ON), safeArea.modes)
+        assertEquals(SafeAreaInsets.Edges(CASCADE, CASCADE, CASCADE, CASCADE), safeArea.modes)
         assertEquals(insets, safeArea.handed(insets, Insets.NONE, isRtl = false))
     }
 
@@ -112,7 +112,7 @@ public class SafeAreaInsetsTest {
     public fun testAutoInTheSafeAreaRegionHandsNothingEvenWhereItReaches() {
         val safeArea = modal("""$fullscreen, "safe_area_insets": {"type": "auto"}""").safeArea
 
-        assertEquals(SafeAreaInsets.Edges(PASS_ON, PASS_ON, PASS_ON, PASS_ON), safeArea.modes)
+        assertEquals(SafeAreaInsets.Edges(CASCADE, CASCADE, CASCADE, CASCADE), safeArea.modes)
         assertEquals(Insets.NONE, safeArea.handed(insets, Insets.NONE, isRtl = false))
     }
 
@@ -129,7 +129,7 @@ public class SafeAreaInsetsTest {
         val safeArea = modal("""$card, "position": {"horizontal": "center", "vertical": "top"},
             "safe_area_insets": {"type": "auto"}, "size_relative_to": {"type": "window"}""").safeArea
 
-        assertEquals(SafeAreaInsets.Edges(top = PASS_ON), safeArea.modes)
+        assertEquals(SafeAreaInsets.Edges(top = CASCADE), safeArea.modes)
         assertEquals(Insets.of(0, 50, 0, 0), safeArea.handed(insets, Insets.NONE, isRtl = false))
     }
 
@@ -139,7 +139,7 @@ public class SafeAreaInsetsTest {
             "position": {"horizontal": "center", "vertical": "top"},
             "safe_area_insets": {"type": "auto"}, "size_relative_to": {"type": "window"}""").safeArea
 
-        assertEquals(SafeAreaInsets.Edges(top = PASS_ON, start = PASS_ON, end = PASS_ON), safeArea.modes)
+        assertEquals(SafeAreaInsets.Edges(top = CASCADE, start = CASCADE, end = CASCADE), safeArea.modes)
     }
 
     @Test
@@ -148,7 +148,7 @@ public class SafeAreaInsetsTest {
             "position": {"horizontal": "center", "vertical": "bottom"},
             "safe_area_insets": {"type": "auto"}, "size_relative_to": {"type": "window"}""").safeArea
 
-        assertEquals(SafeAreaInsets.Edges(bottom = PASS_ON), safeArea.modes)
+        assertEquals(SafeAreaInsets.Edges(bottom = CASCADE), safeArea.modes)
         assertEquals(Insets.of(0, 0, 0, 34), safeArea.handed(insets, Insets.NONE, isRtl = false))
     }
 
@@ -163,10 +163,10 @@ public class SafeAreaInsetsTest {
     }
 
     @Test
-    public fun testExplicitPassOnHandsWhatTheRegionDoesNotClearWhateverTheMargin() {
-        val inWindow = modal("""$fullscreen, "safe_area_insets": {"type": "all", "mode": "pass_on"},
+    public fun testExplicitCascadeHandsWhatTheRegionDoesNotClearWhateverTheMargin() {
+        val inWindow = modal("""$fullscreen, "safe_area_insets": {"type": "all", "mode": "cascade"},
             "size_relative_to": {"type": "window"}""").safeArea
-        val inSafeArea = modal("""$fullscreen, "safe_area_insets": {"type": "all", "mode": "pass_on"},
+        val inSafeArea = modal("""$fullscreen, "safe_area_insets": {"type": "all", "mode": "cascade"},
             "size_relative_to": {"type": "safe_area"}""").safeArea
 
         assertEquals(insets, inWindow.handed(insets, marginPx = Insets.of(25, 20, 0, 0), isRtl = false))
@@ -182,9 +182,9 @@ public class SafeAreaInsetsTest {
         val atLeastFull = modal(""""size": {"width": "100%", "height": "100%", "max_width": "100%"},
             "safe_area_insets": {"type": "auto"}""").safeArea
 
-        assertEquals(SafeAreaInsets.Edges(top = PASS_ON, bottom = PASS_ON), capped.modes)
+        assertEquals(SafeAreaInsets.Edges(top = CASCADE, bottom = CASCADE), capped.modes)
         assertEquals(SafeAreaInsets.Edges(), ratio.modes)
-        assertEquals(SafeAreaInsets.Edges(PASS_ON, PASS_ON, PASS_ON, PASS_ON), atLeastFull.modes)
+        assertEquals(SafeAreaInsets.Edges(CASCADE, CASCADE, CASCADE, CASCADE), atLeastFull.modes)
     }
 
     @Test

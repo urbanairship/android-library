@@ -17,14 +17,14 @@ internal val SAFE_AREA_TYPES: Int
  * What a frame does with one edge's unsafe area.
  *
  * @property RESPECT the frame stays out of it and hands its children nothing for the edge.
- * @property PASS_ON the frame may extend under it and hands its children the inset it received.
+ * @property CASCADE the frame may extend under it and hands its children the inset it received.
  * @property IGNORE the frame may extend under it and hands its children nothing for the edge.
  * @hide
  */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public enum class SafeAreaMode(internal val value: String) {
     RESPECT("respect"),
-    PASS_ON("pass_on"),
+    CASCADE("cascade"),
     IGNORE("ignore");
 
     internal companion object {
@@ -67,9 +67,9 @@ public sealed class SafeAreaInsets {
         internal fun respectedOf(insets: Insets, isRtl: Boolean): Insets =
             keep(insets, isRtl) { it == SafeAreaMode.RESPECT }
 
-        /** Returns [insets] kept on the `pass_on` edges and zeroed on the others. */
-        internal fun passedOnOf(insets: Insets, isRtl: Boolean): Insets =
-            keep(insets, isRtl) { it == SafeAreaMode.PASS_ON }
+        /** Returns [insets] kept on the `cascade` edges and zeroed on the others. */
+        internal fun cascadedOf(insets: Insets, isRtl: Boolean): Insets =
+            keep(insets, isRtl) { it == SafeAreaMode.CASCADE }
 
         /** Returns the mode of the physical left edge, which is [end] in a right-to-left layout. */
         internal fun left(isRtl: Boolean): SafeAreaMode = if (isRtl) end else start
@@ -140,7 +140,7 @@ public sealed class SafeAreaInsets {
          * @return the same mode on all four edges.
          */
         @JvmStatic
-        public fun of(ignore: Boolean): Edges = all(if (ignore) SafeAreaMode.PASS_ON else SafeAreaMode.RESPECT)
+        public fun of(ignore: Boolean): Edges = all(if (ignore) SafeAreaMode.CASCADE else SafeAreaMode.RESPECT)
 
         private fun all(mode: SafeAreaMode) = Edges(mode, mode, mode, mode)
 

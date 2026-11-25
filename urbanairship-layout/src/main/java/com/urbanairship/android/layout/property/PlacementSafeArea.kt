@@ -12,7 +12,7 @@ import com.urbanairship.android.layout.util.ResourceUtils
  *
  * @property sizeRelativeTo the region the placement's sizes, position and margin resolve in.
  * @property modes each edge's mode, with `auto` already decided from the placement's geometry.
- * @property isAuto whether [modes] came from `auto`, whose `pass_on` edges also subtract the margin
+ * @property isAuto whether [modes] came from `auto`, whose `cascade` edges also subtract the margin
  * from what they hand down.
  * @hide
  */
@@ -37,7 +37,7 @@ public data class PlacementSafeArea internal constructor(
     /**
      * Returns what each edge hands the placement's scene.
      *
-     * `respect` and `ignore` hand nothing. `pass_on` hands the part of the inset the region doesn't
+     * `respect` and `ignore` hand nothing. `cascade` hands the part of the inset the region doesn't
      * already clear, `max(0, inset - regionOffset)`: the whole inset in the window region, nothing in
      * the safe-area region. Under `auto` it also subtracts the margin, `max(0, inset - regionOffset - margin)`.
      *
@@ -47,14 +47,14 @@ public data class PlacementSafeArea internal constructor(
      * @return the insets on each physical edge.
      */
     internal fun handed(received: Insets, marginPx: Insets, isRtl: Boolean): Insets {
-        val passed = modes.passedOnOf(received, isRtl)
+        val cascaded = modes.cascadedOf(received, isRtl)
         val region = regionOffset(received)
         val margin = if (isAuto) marginPx else Insets.NONE
         return Insets.of(
-            (passed.left - region.left - margin.left).coerceAtLeast(0),
-            (passed.top - region.top - margin.top).coerceAtLeast(0),
-            (passed.right - region.right - margin.right).coerceAtLeast(0),
-            (passed.bottom - region.bottom - margin.bottom).coerceAtLeast(0)
+            (cascaded.left - region.left - margin.left).coerceAtLeast(0),
+            (cascaded.top - region.top - margin.top).coerceAtLeast(0),
+            (cascaded.right - region.right - margin.right).coerceAtLeast(0),
+            (cascaded.bottom - region.bottom - margin.bottom).coerceAtLeast(0)
         )
     }
 
@@ -98,7 +98,7 @@ public data class PlacementSafeArea internal constructor(
         private fun autoModes(size: ConstrainedSize, position: Position?): SafeAreaInsets.Edges {
             val fillsWidth = fills(size.width, size.maxWidth, size.aspectRatio)
             val fillsHeight = fills(size.height, size.maxHeight, size.aspectRatio)
-            fun mode(reached: Boolean) = if (reached) SafeAreaMode.PASS_ON else SafeAreaMode.RESPECT
+            fun mode(reached: Boolean) = if (reached) SafeAreaMode.CASCADE else SafeAreaMode.RESPECT
             return SafeAreaInsets.Edges(
                 top = mode(fillsHeight || position?.vertical == VerticalPosition.TOP),
                 bottom = mode(fillsHeight || position?.vertical == VerticalPosition.BOTTOM),

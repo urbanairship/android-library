@@ -670,7 +670,7 @@ internal class ContainerLayoutView(
     }
 
     /**
-     * Hands each item the insets its modes pass on, and adds the ones it respects to its margin.
+     * Hands each item the insets its modes cascade, and adds the ones it respects to its margin.
      *
      * Doesn't call super: `ViewGroup` would dispatch the insets to the item frames a second time,
      * replacing what each one was handed.
@@ -688,7 +688,7 @@ internal class ContainerLayoutView(
     }
 
     /**
-     * Dispatches to each item frame [received] kept on its `pass_on` edges, and sets its margin to
+     * Dispatches to each item frame [received] kept on its `cascade` edges, and sets its margin to
      * its own plus [received] on its respected edges.
      *
      * @param applied the insets this view received, which the item frames' insets are built from.
@@ -704,7 +704,7 @@ internal class ContainerLayoutView(
             val modes = frameSafeAreaModes[child.id] ?: continue
 
             val handed = WindowInsetsCompat.Builder(applied)
-                .setInsets(SAFE_AREA_TYPES, modes.passedOnOf(received, isRtl))
+                .setInsets(SAFE_AREA_TYPES, modes.cascadedOf(received, isRtl))
                 .build()
             ViewCompat.dispatchApplyWindowInsets(child, handed)
 

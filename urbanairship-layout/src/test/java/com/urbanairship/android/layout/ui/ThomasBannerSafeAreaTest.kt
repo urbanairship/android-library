@@ -185,7 +185,7 @@ public class ThomasBannerSafeAreaTest {
 
     @Test
     public fun testTheBooleanPlacesABannerLikeTheMatchingSettingRightToLeft() {
-        for ((boolean, mode) in listOf(false to "respect", true to "pass_on")) {
+        for ((boolean, mode) in listOf(false to "respect", true to "cascade")) {
             val size = """{"width": "50%", "height": "auto"}"""
             val fromBoolean = banner(""""ignore_safe_area": $boolean""", horizontal = "start", size = size, rtl = true)
             val fromSetting = banner(
@@ -227,9 +227,9 @@ public class ThomasBannerSafeAreaTest {
     }
 
     @Test
-    public fun testMixedModesInTheWindowHandTheSceneOnlyThePassedOnEdges() {
+    public fun testMixedModesInTheWindowHandTheSceneOnlyTheCascadedEdges() {
         val banner = banner(
-            """"safe_area_insets": {"type": "per_edge", "top": "pass_on", "bottom": "respect", "start": "ignore", "end": "respect"},
+            """"safe_area_insets": {"type": "per_edge", "top": "cascade", "bottom": "respect", "start": "ignore", "end": "respect"},
                "size_relative_to": {"type": "window"}"""
         )
 
@@ -247,8 +247,8 @@ public class ThomasBannerSafeAreaTest {
     }
 
     @Test
-    public fun testPassOnInTheSafeAreaIsPlacedInsideItAndHandsNothingThere() {
-        val banner = banner(""""safe_area_insets": {"type": "per_edge", "top": "pass_on", "bottom": "respect", "start": "respect", "end": "respect"}""")
+    public fun testCascadeInTheSafeAreaIsPlacedInsideItAndHandsNothingThere() {
+        val banner = banner(""""safe_area_insets": {"type": "per_edge", "top": "cascade", "bottom": "respect", "start": "respect", "end": "respect"}""")
 
         assertEquals(Insets.of(0, 50, 0, 0), padding(banner))
         assertEquals(0, item(banner).top)
@@ -289,12 +289,12 @@ public class ThomasBannerSafeAreaTest {
         val respect = banner(""""ignore_safe_area": false""", received)
         assertEquals(0, item(respect).left)
 
-        val passOn = banner(""""ignore_safe_area": true""", received)
-        assertEquals(30, item(passOn).left)
+        val cascade = banner(""""ignore_safe_area": true""", received)
+        assertEquals(30, item(cascade).left)
     }
 
     @Test
-    public fun testPassOnHandsTheSceneOnlyWhatTheBannerReceived() {
+    public fun testCascadeHandsTheSceneOnlyWhatTheBannerReceived() {
         val received = WindowInsetsCompat.Builder()
             .setInsets(WindowInsetsCompat.Type.systemBars(), Insets.of(20, 0, 10, 34))
             .build()
@@ -305,7 +305,7 @@ public class ThomasBannerSafeAreaTest {
     }
 
     @Test
-    public fun testPassOnHandsTheSceneNothingWhenTheInsetsArriveConsumed() {
+    public fun testCascadeHandsTheSceneNothingWhenTheInsetsArriveConsumed() {
         val banner = banner(""""ignore_safe_area": true""", WindowInsetsCompat.CONSUMED)
 
         assertEquals(0, item(banner).top)

@@ -127,7 +127,7 @@ public class ContainerSafeAreaInsetsTest {
 
     @Test
     public fun testPerEdgeExtendsOnlyTheEdgesNotRespected() {
-        val rig = rig(item(""","ignore_safe_area": false, "safe_area_insets": {"type": "per_edge", "top": "pass_on", "bottom": "respect", "start": "respect", "end": "pass_on"}"""))
+        val rig = rig(item(""","ignore_safe_area": false, "safe_area_insets": {"type": "per_edge", "top": "cascade", "bottom": "respect", "start": "respect", "end": "cascade"}"""))
         rig.dispatch(insets)
 
         val frame = rig.view.getChildAt(0)
@@ -138,7 +138,7 @@ public class ContainerSafeAreaInsetsTest {
 
     @Test
     public fun testSafeAreaInsetsWinOverTheBoolean() {
-        val rig = rig(item(""","ignore_safe_area": true, "safe_area_insets": {"type": "per_edge", "top": "respect", "bottom": "pass_on", "start": "respect", "end": "respect"}"""))
+        val rig = rig(item(""","ignore_safe_area": true, "safe_area_insets": {"type": "per_edge", "top": "respect", "bottom": "cascade", "start": "respect", "end": "respect"}"""))
         rig.dispatch(insets)
 
         val frame = rig.view.getChildAt(0)
@@ -150,7 +150,7 @@ public class ContainerSafeAreaInsetsTest {
     @Test
     public fun testStartAndEndAreTheLeadingAndTrailingEdgesRightToLeft() {
         // The right edge leads in right-to-left, so ignoring `start` frees the right inset.
-        val rig = rig(item(""","safe_area_insets": {"type": "per_edge", "top": "respect", "bottom": "respect", "start": "pass_on", "end": "respect"}"""), rtl = true)
+        val rig = rig(item(""","safe_area_insets": {"type": "per_edge", "top": "respect", "bottom": "respect", "start": "cascade", "end": "respect"}"""), rtl = true)
         rig.dispatch(insets)
 
         val frame = rig.view.getChildAt(0)
@@ -210,11 +210,11 @@ public class ContainerSafeAreaInsetsTest {
     private fun innerTop(rig: Rig): Int = innerFrame(rig).top
 
     @Test
-    public fun testPassOnAndIgnoreBothExtendTheFrameButOnlyPassOnHandsTheInsetToChildren() {
-        val passOn = rig(nested("""{"type": "all", "mode": "pass_on"}"""))
-        passOn.dispatch(insets)
-        assertEquals(0, passOn.view.getChildAt(0).top)
-        assertEquals(50, innerTop(passOn))
+    public fun testCascadeAndIgnoreBothExtendTheFrameButOnlyCascadeHandsTheInsetToChildren() {
+        val cascade = rig(nested("""{"type": "all", "mode": "cascade"}"""))
+        cascade.dispatch(insets)
+        assertEquals(0, cascade.view.getChildAt(0).top)
+        assertEquals(50, innerTop(cascade))
 
         val ignore = rig(nested("""{"type": "all", "mode": "ignore"}"""))
         ignore.dispatch(insets)
@@ -222,7 +222,7 @@ public class ContainerSafeAreaInsetsTest {
         assertEquals(0, innerTop(ignore))
     }
 
-    /** A full-size item with [parentTop] on top, holding a `pass_on` item that holds a respecting one. */
+    /** A full-size item with [parentTop] on top, holding a `cascade` item that holds a respecting one. */
     private fun threeLevels(parentTop: String) = """
         {
           "position": {"horizontal": "center", "vertical": "center"},
@@ -233,7 +233,7 @@ public class ContainerSafeAreaInsetsTest {
             "items": [{
               "position": {"horizontal": "center", "vertical": "center"},
               "size": {"width": "100%", "height": "100%"},
-              "safe_area_insets": {"type": "all", "mode": "pass_on"},
+              "safe_area_insets": {"type": "all", "mode": "cascade"},
               "view": {
                 "type": "container",
                 "items": [{
@@ -255,7 +255,7 @@ public class ContainerSafeAreaInsetsTest {
     }
 
     @Test
-    public fun testPassOnCannotHandDownAnEdgeAnAncestorIgnored() {
+    public fun testCascadeCannotHandDownAnEdgeAnAncestorIgnored() {
         val rig = rig(threeLevels("ignore"))
         rig.dispatch(insets)
 
@@ -264,7 +264,7 @@ public class ContainerSafeAreaInsetsTest {
     }
 
     @Test
-    public fun testPassOnCannotHandDownAnEdgeAnAncestorRespected() {
+    public fun testCascadeCannotHandDownAnEdgeAnAncestorRespected() {
         val rig = rig(threeLevels("respect"))
         rig.dispatch(insets)
 
@@ -273,8 +273,8 @@ public class ContainerSafeAreaInsetsTest {
     }
 
     @Test
-    public fun testPassOnBelowAPassOnAncestorHandsDownTheInset() {
-        val rig = rig(threeLevels("pass_on"))
+    public fun testCascadeBelowACascadeAncestorHandsDownTheInset() {
+        val rig = rig(threeLevels("cascade"))
         rig.dispatch(insets)
 
         assertEquals(0, rig.view.getChildAt(0).top)
@@ -291,9 +291,9 @@ public class ContainerSafeAreaInsetsTest {
     }
 
     @Test
-    public fun testTheBooleanPassesOnLikeAllPassOnRightToLeft() {
+    public fun testTheBooleanCascadesLikeAllCascadeRightToLeft() {
         val boolean = rig(nested(null, ignoreSafeArea = true), rtl = true)
-        val setting = rig(nested("""{"type": "all", "mode": "pass_on"}"""), rtl = true)
+        val setting = rig(nested("""{"type": "all", "mode": "cascade"}"""), rtl = true)
         boolean.dispatch(insets)
         setting.dispatch(insets)
 
@@ -347,11 +347,11 @@ public class ContainerSafeAreaInsetsTest {
     }
 
     @Test
-    public fun testPassOnHandsTheDisplayCutoutDown() {
-        val passOn = rig(nested("""{"type": "all", "mode": "pass_on"}"""))
-        passOn.dispatchWithCutout()
-        assertEquals(0, passOn.view.getChildAt(0).left)
-        assertEquals(30, innerLeft(passOn))
+    public fun testCascadeHandsTheDisplayCutoutDown() {
+        val cascade = rig(nested("""{"type": "all", "mode": "cascade"}"""))
+        cascade.dispatchWithCutout()
+        assertEquals(0, cascade.view.getChildAt(0).left)
+        assertEquals(30, innerLeft(cascade))
 
         val ignore = rig(nested("""{"type": "all", "mode": "ignore"}"""))
         ignore.dispatchWithCutout()
@@ -371,7 +371,7 @@ public class ContainerSafeAreaInsetsTest {
 
     @Test
     public fun testInsetsThatArriveConsumedClearNestedMarginsToo() {
-        val rig = rig(nested("""{"type": "all", "mode": "pass_on"}"""))
+        val rig = rig(nested("""{"type": "all", "mode": "cascade"}"""))
         rig.dispatch(insets)
         assertEquals(50, innerTop(rig))
 
