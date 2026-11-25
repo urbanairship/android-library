@@ -17,6 +17,7 @@ import com.urbanairship.android.layout.environment.ViewEnvironment
 import com.urbanairship.android.layout.info.LayoutInfo
 import com.urbanairship.android.layout.util.ResourceUtils
 import com.urbanairship.android.layout.util.WindowPixels
+import com.urbanairship.android.layout.util.insetsWithCutout
 import com.urbanairship.android.layout.view.ContainerLayoutView
 import com.urbanairship.android.layout.widget.ConstrainedFrameLayout
 import com.urbanairship.json.JsonValue
@@ -291,6 +292,16 @@ public class ThomasBannerSafeAreaTest {
 
         val cascade = banner(""""ignore_safe_area": true""", received)
         assertEquals(30, item(cascade).left)
+    }
+
+    @Test
+    @Config(sdk = [28, 29, 30, 34])
+    public fun testEveryApiLevelHandsTheSceneTheCutoutOnlyWhereTheBannerPassesItOn() {
+        val notched = insetsWithCutout(Insets.of(0, 50, 0, 34), Insets.of(30, 0, 0, 0))
+        every { ViewCompat.getRootWindowInsets(any()) } returns notched
+
+        assertEquals(0, item(banner(""""ignore_safe_area": false""", notched)).left)
+        assertEquals(30, item(banner(""""ignore_safe_area": true""", notched)).left)
     }
 
     @Test

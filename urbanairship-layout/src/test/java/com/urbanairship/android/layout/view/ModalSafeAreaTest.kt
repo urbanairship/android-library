@@ -18,11 +18,14 @@ import com.urbanairship.android.layout.info.LayoutInfo
 import com.urbanairship.android.layout.ui.LayoutViewModel
 import com.urbanairship.android.layout.util.ResourceUtils
 import com.urbanairship.android.layout.util.WindowPixels
+import com.urbanairship.android.layout.util.insetsWithCutout
 import com.urbanairship.json.JsonValue
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
+import io.mockk.mockkStatic
 import io.mockk.unmockkObject
+import io.mockk.unmockkStatic
 import java.time.Duration
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -277,6 +280,23 @@ public class ModalSafeAreaTest {
         val cascade = modal("""$fullscreen, "ignore_safe_area": true""", withCutout)
         assertEquals(0, cascade.frameView.left)
         assertEquals(30, item(cascade).left)
+    }
+
+    @Test
+    @Config(sdk = [28, 29, 30, 34])
+    public fun testARespectingModalHandsItsItemsNoDisplayCutout() {
+        val notched = insetsWithCutout(Insets.of(0, 50, 0, 34), Insets.of(0, 50, 0, 0))
+        // Below API 30 a view's insets read the cutout from the window's root insets.
+        mockkStatic(ViewCompat::class)
+        try {
+            every { ViewCompat.getRootWindowInsets(any()) } returns notched
+            val modal = modal("""$fullscreen, "ignore_safe_area": false""", notched)
+
+            assertEquals(50, modal.frameView.top)
+            assertEquals(0, item(modal).top)
+        } finally {
+            unmockkStatic(ViewCompat::class)
+        }
     }
 
     @Test

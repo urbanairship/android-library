@@ -16,6 +16,7 @@ import com.urbanairship.android.layout.environment.ViewEnvironment
 import com.urbanairship.android.layout.info.ViewInfo
 import com.urbanairship.android.layout.model.ContainerLayoutModel
 import com.urbanairship.android.layout.ui.LayoutViewModel
+import com.urbanairship.android.layout.util.insetsWithCutout
 import com.urbanairship.json.JsonValue
 import io.mockk.every
 import io.mockk.mockk
@@ -356,6 +357,24 @@ public class ContainerSafeAreaInsetsTest {
         val ignore = rig(nested("""{"type": "all", "mode": "ignore"}"""))
         ignore.dispatchWithCutout()
         assertEquals(0, innerLeft(ignore))
+    }
+
+    @Test
+    @Config(sdk = [28, 29, 30, 34])
+    public fun testEachLevelHandsDownOnlyTheCutoutItsModePassesOn() {
+        val notched = insetsWithCutout(Insets.of(0, 24, 0, 0), Insets.of(30, 0, 0, 0))
+        fun laidOut(mode: String) = rig(nested("""{"type": "all", "mode": "$mode"}""")).apply {
+            ViewCompat.dispatchApplyWindowInsets(view, notched)
+            layout()
+        }
+
+        val respect = laidOut("respect")
+        assertEquals(30, respect.view.getChildAt(0).left)
+        assertEquals(0, innerLeft(respect))
+        assertEquals(0, innerTop(respect))
+
+        assertEquals(30, innerLeft(laidOut("cascade")))
+        assertEquals(0, innerLeft(laidOut("ignore")))
     }
 
     @Test

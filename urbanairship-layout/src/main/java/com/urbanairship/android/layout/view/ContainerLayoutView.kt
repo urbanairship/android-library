@@ -28,6 +28,8 @@ import com.urbanairship.android.layout.model.ItemProperties
 import com.urbanairship.android.layout.property.Background as BackgroundLayer
 import com.urbanairship.android.layout.property.Margin
 import com.urbanairship.android.layout.property.SAFE_AREA_TYPES
+import com.urbanairship.android.layout.property.safeAreaInsets
+import com.urbanairship.android.layout.property.withSafeArea
 import com.urbanairship.android.layout.property.SafeAreaInsets
 import com.urbanairship.android.layout.util.ConstraintSetBuilder
 import com.urbanairship.android.layout.util.LayoutUtils
@@ -682,7 +684,7 @@ internal class ContainerLayoutView(
         // Not through onApplyWindowInsets, whose fitSystemWindows fallback dispatches back here.
         val applied = WindowInsetsCompat.toWindowInsetsCompat(insets, this)
         // Consumed insets still reach the items as zero, clearing margins and nested containers.
-        val received = if (applied.isConsumed) Insets.NONE else applied.getInsets(SAFE_AREA_TYPES)
+        val received = if (applied.isConsumed) Insets.NONE else applied.safeAreaInsets()
         applyInsetsToFrames(if (applied.isConsumed) NO_INSETS else applied, received)
         return insets
     }
@@ -703,9 +705,7 @@ internal class ContainerLayoutView(
                 ?: continue
             val modes = frameSafeAreaModes[child.id] ?: continue
 
-            val handed = WindowInsetsCompat.Builder(applied)
-                .setInsets(SAFE_AREA_TYPES, modes.cascadedOf(received, isRtl))
-                .build()
+            val handed = applied.withSafeArea(modes.cascadedOf(received, isRtl))
             ViewCompat.dispatchApplyWindowInsets(child, handed)
 
             val respected = modes.respectedOf(received, isRtl)

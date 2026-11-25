@@ -31,7 +31,8 @@ import com.urbanairship.android.layout.environment.ViewEnvironment
 import com.urbanairship.android.layout.model.AnyModel
 import com.urbanairship.android.layout.property.ModalPlacement
 import com.urbanairship.android.layout.property.PlacementSafeArea
-import com.urbanairship.android.layout.property.SAFE_AREA_TYPES
+import com.urbanairship.android.layout.property.safeAreaInsets
+import com.urbanairship.android.layout.property.withSafeArea
 import com.urbanairship.android.layout.property.toPhysicalPx
 import com.urbanairship.android.layout.util.ConstraintSetBuilder
 import com.urbanairship.android.layout.util.LayoutUtils
@@ -452,19 +453,16 @@ internal fun modalSafeArea(
     // adjustResize shrinks the window for the IME; ModalView follows the size change in onSizeChanged.
     if (fitsDecor) return ModalSafeArea(Insets.NONE, Insets.NONE, WindowInsetsCompat.CONSUMED, tracksKeyboard = false)
 
-    val insets = windowInsets.getInsets(SAFE_AREA_TYPES)
+    val insets = windowInsets.safeAreaInsets()
     val ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime())
     val region = safeArea.regionOffset(insets)
     val handed = safeArea.handed(insets, marginPx, isRtl)
     return ModalSafeArea(
         padding = Insets.of(region.left, region.top, region.right, maxOf(region.bottom, ime.bottom)),
         respected = safeArea.modes.respectedOf(insets, isRtl),
-        handed = WindowInsetsCompat.Builder(windowInsets)
-            .setInsets(
-                SAFE_AREA_TYPES,
-                Insets.of(handed.left, handed.top, handed.right, maxOf(0, handed.bottom - ime.bottom))
-            )
-            .build(),
+        handed = windowInsets.withSafeArea(
+            Insets.of(handed.left, handed.top, handed.right, maxOf(0, handed.bottom - ime.bottom))
+        ),
         tracksKeyboard = true
     )
 }

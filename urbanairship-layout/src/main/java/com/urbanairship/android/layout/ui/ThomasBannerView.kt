@@ -26,7 +26,8 @@ import com.urbanairship.android.layout.model.AnyModel
 import com.urbanairship.android.layout.property.BannerTransition
 import com.urbanairship.android.layout.property.ConstrainedSize
 import com.urbanairship.android.layout.property.HorizontalPosition
-import com.urbanairship.android.layout.property.SAFE_AREA_TYPES
+import com.urbanairship.android.layout.property.safeAreaInsets
+import com.urbanairship.android.layout.property.withSafeArea
 import com.urbanairship.android.layout.property.Shadow
 import com.urbanairship.android.layout.property.VerticalPosition
 import com.urbanairship.android.layout.property.toPhysicalPx
@@ -186,7 +187,7 @@ public class ThomasBannerView internal constructor(
         // The placement shown, not the view environment's, which a condition can't change.
         val placement = resolvedPlacement()
         val safeArea = placement.safeArea
-        val bars = insets.getInsets(SAFE_AREA_TYPES)
+        val bars = insets.safeAreaInsets()
         val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
         val isRtl = layoutDirection == View.LAYOUT_DIRECTION_RTL
         val horizontal = placement.position.horizontal
@@ -207,9 +208,9 @@ public class ThomasBannerView internal constructor(
 
         val received = receivedInsets ?: WindowInsetsCompat.Builder().build()
         val handed = safeArea.handed(
-            received.getInsets(SAFE_AREA_TYPES), placement.margin.toPhysicalPx(context, isRtl), isRtl
+            received.safeAreaInsets(), placement.margin.toPhysicalPx(context, isRtl), isRtl
         )
-        val handedInsets = WindowInsetsCompat.Builder(received).setInsets(SAFE_AREA_TYPES, handed).build()
+        val handedInsets = received.withSafeArea(handed)
         bannerFrame?.let { ViewCompat.dispatchApplyWindowInsets(it, handedInsets) }
     }
 

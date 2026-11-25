@@ -1,6 +1,7 @@
 /* Copyright Airship and Contributors */
 package com.urbanairship.android.layout.property
 
+import android.os.Build
 import androidx.annotation.RestrictTo
 import androidx.core.graphics.Insets
 import androidx.core.view.WindowInsetsCompat
@@ -12,6 +13,37 @@ import com.urbanairship.json.requireField
 /** The window inset types that make up the safe area: the system bars and the display cutout. */
 internal val SAFE_AREA_TYPES: Int
     get() = WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+
+/**
+ * Returns the safe-area inset on each physical edge: the system bars and the display cutout these
+ * insets were dispatched with.
+ *
+ * Below API 30 `getInsets(displayCutout())` reads the window's root cutout whenever the insets were
+ * wrapped with a view, which would bring back a cutout an ancestor zeroed.
+ *
+ * @return the safe-area insets.
+ */
+internal fun WindowInsetsCompat.safeAreaInsets(): Insets {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) return getInsets(SAFE_AREA_TYPES)
+    val cutout = displayCutout?.let {
+        Insets.of(it.safeInsetLeft, it.safeInsetTop, it.safeInsetRight, it.safeInsetBottom)
+    } ?: Insets.NONE
+    return Insets.max(getInsets(WindowInsetsCompat.Type.systemBars()), cutout)
+}
+
+/**
+ * Returns a copy of these insets whose [safeAreaInsets] are exactly [insets].
+ *
+ * Below API 30 the builder can't write a display cutout, so [insets] travel in the system bars and
+ * the cutout is consumed.
+ *
+ * @param insets the safe-area inset on each physical edge.
+ * @return the insets to dispatch.
+ */
+internal fun WindowInsetsCompat.withSafeArea(insets: Insets): WindowInsetsCompat {
+    val built = WindowInsetsCompat.Builder(this).setInsets(SAFE_AREA_TYPES, insets).build()
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) built else built.consumeDisplayCutout()
+}
 
 /**
  * What a frame does with one edge's unsafe area.
