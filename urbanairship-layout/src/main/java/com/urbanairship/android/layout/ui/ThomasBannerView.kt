@@ -16,6 +16,7 @@ import android.view.WindowInsets
 import androidx.annotation.RestrictTo
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.MATCH_CONSTRAINT
+import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
@@ -26,7 +27,6 @@ import com.urbanairship.android.layout.model.AnyModel
 import com.urbanairship.android.layout.property.BannerTransition
 import com.urbanairship.android.layout.property.ConstrainedSize
 import com.urbanairship.android.layout.property.PlacementSafeArea
-import com.urbanairship.android.layout.property.SafeAreaMode
 import com.urbanairship.android.layout.property.safeAreaInsets
 import com.urbanairship.android.layout.property.withSafeArea
 import com.urbanairship.android.layout.property.Shadow
@@ -180,8 +180,9 @@ public class ThomasBannerView internal constructor(
      * of an axis it fills. A full-width bottom banner keeps clear of the bottom, left and right; an
      * `80%`-wide one centred at the bottom keeps clear of the bottom only. A reached edge is padded
      * by its inset, read from [ViewCompat.getRootWindowInsets] so it doesn't depend on what the host
-     * consumed, when the edge is respected or the region is the safe area. A bottom kept clear also
-     * clears the IME, even where its inset is zero.
+     * consumed, when the edge is respected or the region is the safe area. A banner that reaches the
+     * bottom also clears the IME whatever that edge's mode, and hands its frame the bottom inset less
+     * the IME, so content above the keyboard doesn't also clear the navigation bar.
      */
     private fun applyWindowInsets() {
         val insets = ViewCompat.getRootWindowInsets(this) ?: return
@@ -197,21 +198,22 @@ public class ThomasBannerView internal constructor(
         val region = safeArea.regionOffset(bars)
         fun clear(isReached: Boolean, respectedInset: Int, regionInset: Int) =
             if (isReached) maxOf(respectedInset, regionInset) else 0
-        val bottom = clear(reached.bottom, respected.bottom, region.bottom)
-        val keepsBottomClear = reached.bottom &&
-            (safeArea.modes.bottom == SafeAreaMode.RESPECT || !safeArea.isWindow)
+        // The IME counts from the window's bottom, so it covers the navigation bar too.
+        val keyboard = if (reached.bottom) ime.bottom else 0
         updatePadding(
             left = clear(if (isRtl) reached.end else reached.start, respected.left, region.left),
             top = clear(reached.top, respected.top, region.top),
             right = clear(if (isRtl) reached.start else reached.end, respected.right, region.right),
-            bottom = if (keepsBottomClear) maxOf(bottom, ime.bottom) else 0
+            bottom = maxOf(clear(reached.bottom, respected.bottom, region.bottom), keyboard)
         )
 
         val received = receivedInsets ?: WindowInsetsCompat.Builder().build()
         val handed = safeArea.handed(
             received.safeAreaInsets(), placement.margin.toPhysicalPx(context, isRtl), isRtl
         )
-        val handedInsets = received.withSafeArea(handed)
+        val handedInsets = received.withSafeArea(
+            Insets.of(handed.left, handed.top, handed.right, maxOf(0, handed.bottom - keyboard))
+        )
         bannerFrame?.let { ViewCompat.dispatchApplyWindowInsets(it, handedInsets) }
     }
 

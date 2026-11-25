@@ -306,7 +306,7 @@ public class ThomasBannerSafeAreaTest {
     }
 
     @Test
-    public fun testABottomBannerClearsTheKeyboardOnlyWhenItsBottomIsKeptClear() {
+    public fun testABottomBannerClearsTheKeyboardWhetherOrNotItsBottomIsKeptClear() {
         val withKeyboard = WindowInsetsCompat.Builder()
             .setInsets(WindowInsetsCompat.Type.systemBars(), bars)
             .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, 300))
@@ -314,7 +314,12 @@ public class ThomasBannerSafeAreaTest {
         every { ViewCompat.getRootWindowInsets(any()) } returns withKeyboard
 
         assertEquals(300, padding(banner(""""ignore_safe_area": false""", withKeyboard, vertical = "bottom")).bottom)
-        assertEquals(0, padding(banner(""""ignore_safe_area": true""", withKeyboard, vertical = "bottom")).bottom)
+        // Passing the bottom on extends the banner under the navigation bar, not under the keyboard.
+        assertEquals(300, padding(banner(""""ignore_safe_area": true""", withKeyboard, vertical = "bottom")).bottom)
+        assertEquals(
+            300,
+            padding(banner(""""safe_area_insets": {"type": "auto"}, "size_relative_to": {"type": "window"}""", withKeyboard, vertical = "bottom")).bottom
+        )
     }
 
     @Test
@@ -327,7 +332,29 @@ public class ThomasBannerSafeAreaTest {
         every { ViewCompat.getRootWindowInsets(any()) } returns withKeyboard
 
         assertEquals(200, padding(banner(""""ignore_safe_area": false""", withKeyboard, vertical = "bottom")).bottom)
-        assertEquals(0, padding(banner(""""ignore_safe_area": true""", withKeyboard, vertical = "bottom")).bottom)
+        assertEquals(200, padding(banner(""""ignore_safe_area": true""", withKeyboard, vertical = "bottom")).bottom)
+    }
+
+    @Test
+    public fun testABottomBannerAboveTheKeyboardHandsItsSceneNoBottomInset() {
+        val withKeyboard = WindowInsetsCompat.Builder()
+            .setInsets(WindowInsetsCompat.Type.systemBars(), bars)
+            .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, 300))
+            .build()
+        every { ViewCompat.getRootWindowInsets(any()) } returns withKeyboard
+        val bottomItem = """{"width": "100%", "height": 200}"""
+
+        val banner = banner(""""ignore_safe_area": true""", withKeyboard, vertical = "bottom", size = bottomItem)
+        val frame = frame(banner)
+        val handed = mutableListOf<Insets>()
+        ViewCompat.setOnApplyWindowInsetsListener(frame) { _, insets ->
+            handed.add(insets.getInsets(WindowInsetsCompat.Type.systemBars()))
+            insets
+        }
+        ViewCompat.dispatchApplyWindowInsets(banner, withKeyboard)
+
+        assertEquals(0, handed.last().bottom)
+        assertEquals(bars.left, handed.last().left)
     }
 
     @Test
