@@ -25,7 +25,7 @@ import com.urbanairship.android.layout.environment.ViewEnvironment
 import com.urbanairship.android.layout.model.AnyModel
 import com.urbanairship.android.layout.property.BannerTransition
 import com.urbanairship.android.layout.property.ConstrainedSize
-import com.urbanairship.android.layout.property.HorizontalPosition
+import com.urbanairship.android.layout.property.PlacementSafeArea
 import com.urbanairship.android.layout.property.SafeAreaMode
 import com.urbanairship.android.layout.property.safeAreaInsets
 import com.urbanairship.android.layout.property.withSafeArea
@@ -176,11 +176,12 @@ public class ThomasBannerView internal constructor(
     /**
      * Pads the banner off the edges it keeps clear and dispatches to its frame what each edge hands down.
      *
-     * Only the edges the banner is anchored to are kept clear: a top banner's top, a bottom banner's
-     * bottom, a start or end banner's own side, and neither side of a centred axis. An anchored
-     * edge is padded by its inset, read from [ViewCompat.getRootWindowInsets] so it doesn't depend
-     * on what the host consumed, when the edge is respected or the region is the safe area. A
-     * bottom kept clear also clears the IME, even where its inset is zero.
+     * Only the edges the banner reaches are kept clear: the edge it is anchored to, and both sides
+     * of an axis it fills. A full-width bottom banner keeps clear of the bottom, left and right; an
+     * `80%`-wide one centred at the bottom keeps clear of the bottom only. A reached edge is padded
+     * by its inset, read from [ViewCompat.getRootWindowInsets] so it doesn't depend on what the host
+     * consumed, when the edge is respected or the region is the safe area. A bottom kept clear also
+     * clears the IME, even where its inset is zero.
      */
     private fun applyWindowInsets() {
         val insets = ViewCompat.getRootWindowInsets(this) ?: return
@@ -191,21 +192,18 @@ public class ThomasBannerView internal constructor(
         val bars = insets.safeAreaInsets()
         val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
         val isRtl = layoutDirection == View.LAYOUT_DIRECTION_RTL
-        val horizontal = placement.position.horizontal
-        val vertical = placement.position.vertical
-        val leading = if (isRtl) HorizontalPosition.END else HorizontalPosition.START
-        val trailing = if (isRtl) HorizontalPosition.START else HorizontalPosition.END
+        val reached = PlacementSafeArea.reachedEdges(placement.size, placement.position.asPosition())
         val respected = safeArea.modes.respectedOf(bars, isRtl)
         val region = safeArea.regionOffset(bars)
-        fun clear(isAnchored: Boolean, respectedInset: Int, regionInset: Int) =
-            if (isAnchored) maxOf(respectedInset, regionInset) else 0
-        val bottom = clear(vertical == VerticalPosition.BOTTOM, respected.bottom, region.bottom)
-        val keepsBottomClear = vertical == VerticalPosition.BOTTOM &&
+        fun clear(isReached: Boolean, respectedInset: Int, regionInset: Int) =
+            if (isReached) maxOf(respectedInset, regionInset) else 0
+        val bottom = clear(reached.bottom, respected.bottom, region.bottom)
+        val keepsBottomClear = reached.bottom &&
             (safeArea.modes.bottom == SafeAreaMode.RESPECT || !safeArea.isWindow)
         updatePadding(
-            left = clear(horizontal == leading, respected.left, region.left),
-            top = clear(vertical == VerticalPosition.TOP, respected.top, region.top),
-            right = clear(horizontal == trailing, respected.right, region.right),
+            left = clear(if (isRtl) reached.end else reached.start, respected.left, region.left),
+            top = clear(reached.top, respected.top, region.top),
+            right = clear(if (isRtl) reached.start else reached.end, respected.right, region.right),
             bottom = if (keepsBottomClear) maxOf(bottom, ime.bottom) else 0
         )
 

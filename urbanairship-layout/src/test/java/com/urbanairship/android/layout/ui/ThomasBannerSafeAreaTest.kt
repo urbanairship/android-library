@@ -152,20 +152,13 @@ public class ThomasBannerSafeAreaTest {
     }
 
     @Test
-    public fun testTheBooleanKeepsATopBannerClearOfTheTopOnly() {
+    public fun testTheBooleanKeepsAFullWidthTopBannerClearOfTheTopAndSidesButNotTheBottom() {
         val banner = banner(""""ignore_safe_area": false""")
 
-        assertEquals(Insets.of(0, 50, 0, 0), padding(banner))
+        assertEquals(Insets.of(20, 50, 10, 0), padding(banner))
         assertEquals("respect hands the scene nothing", 0, item(banner).top)
         assertEquals(0, item(banner).left)
-        assertEquals(300, item(banner).right)
-    }
-
-    @Test
-    public fun testTheBooleanKeepsABottomBannerClearOfTheBottomOnly() {
-        val banner = banner(""""ignore_safe_area": false""", vertical = "bottom")
-
-        assertEquals(Insets.of(0, 0, 0, 34), padding(banner))
+        assertEquals(270, item(banner).right)
     }
 
     @Test
@@ -203,6 +196,50 @@ public class ThomasBannerSafeAreaTest {
     }
 
     @Test
+    public fun testAFullWidthBannerKeepsClearOfBothSides() {
+        val banner = banner(""""ignore_safe_area": false""", vertical = "bottom")
+
+        assertEquals(Insets.of(20, 0, 10, 34), padding(banner))
+        assertEquals(20, frame(banner).left)
+        assertEquals(290, frame(banner).right)
+    }
+
+    @Test
+    public fun testACentredBannerThatDoesNotFillTheWidthKeepsClearOfNeitherSide() {
+        val banner = banner(""""ignore_safe_area": false""", vertical = "bottom", size = """{"width": "80%", "height": "auto"}""")
+
+        assertEquals(Insets.of(0, 0, 0, 34), padding(banner))
+    }
+
+    @Test
+    public fun testAMaxWidthBelowTheFullWidthKeepsABannerOffTheSides() {
+        val size = """{"width": "100%", "height": "auto", "max_width": 200}"""
+
+        assertEquals(Insets.of(0, 50, 0, 0), padding(banner(""""ignore_safe_area": false""", size = size)))
+    }
+
+    @Test
+    public fun testAFullWidthBannerKeepsClearOfOnlyTheRespectedSides() {
+        val banner = banner(
+            """"safe_area_insets": {"type": "per_edge", "top": "respect", "bottom": "respect", "start": "respect", "end": "cascade"},
+               "size_relative_to": {"type": "window"}"""
+        )
+
+        assertEquals(Insets.of(20, 50, 0, 0), padding(banner))
+    }
+
+    @Test
+    public fun testAFullWidthBannerMapsItsRespectedStartToTheRightRightToLeft() {
+        val banner = banner(
+            """"safe_area_insets": {"type": "per_edge", "top": "respect", "bottom": "respect", "start": "respect", "end": "cascade"},
+               "size_relative_to": {"type": "window"}""",
+            rtl = true
+        )
+
+        assertEquals(Insets.of(0, 50, 10, 0), padding(banner))
+    }
+
+    @Test
     public fun testTheBooleanTruePassesEveryInsetOnFromTheWindowEdge() {
         val banner = banner(""""ignore_safe_area": true""")
 
@@ -234,24 +271,24 @@ public class ThomasBannerSafeAreaTest {
                "size_relative_to": {"type": "window"}"""
         )
 
-        assertEquals(Insets.NONE, padding(banner))
+        assertEquals("only the respected end is kept clear", Insets.of(0, 0, 10, 0), padding(banner))
         assertEquals("the passed-on top reaches the item", 50, item(banner).top)
         assertEquals("the ignored start doesn't", 0, item(banner).left)
-        assertEquals("the respected end reaches neither", 300, item(banner).right)
+        assertEquals("the respected end reaches neither", frame(banner).width, item(banner).right)
     }
 
     @Test
-    public fun testRespectInTheWindowStillKeepsTheAnchoredEdgeClear() {
+    public fun testRespectInTheWindowStillKeepsTheReachedEdgesClear() {
         val banner = banner(""""safe_area_insets": {"type": "all", "mode": "respect"}, "size_relative_to": {"type": "window"}""")
 
-        assertEquals(Insets.of(0, 50, 0, 0), padding(banner))
+        assertEquals(Insets.of(20, 50, 10, 0), padding(banner))
     }
 
     @Test
     public fun testCascadeInTheSafeAreaIsPlacedInsideItAndHandsNothingThere() {
         val banner = banner(""""safe_area_insets": {"type": "per_edge", "top": "cascade", "bottom": "respect", "start": "respect", "end": "respect"}""")
 
-        assertEquals(Insets.of(0, 50, 0, 0), padding(banner))
+        assertEquals(Insets.of(20, 50, 10, 0), padding(banner))
         assertEquals(0, item(banner).top)
     }
 
@@ -276,8 +313,8 @@ public class ThomasBannerSafeAreaTest {
             .build()
         every { ViewCompat.getRootWindowInsets(any()) } returns withKeyboard
 
-        assertEquals(Insets.of(0, 0, 0, 300), padding(banner(""""ignore_safe_area": false""", withKeyboard, vertical = "bottom")))
-        assertEquals(Insets.NONE, padding(banner(""""ignore_safe_area": true""", withKeyboard, vertical = "bottom")))
+        assertEquals(300, padding(banner(""""ignore_safe_area": false""", withKeyboard, vertical = "bottom")).bottom)
+        assertEquals(0, padding(banner(""""ignore_safe_area": true""", withKeyboard, vertical = "bottom")).bottom)
     }
 
     @Test

@@ -95,15 +95,33 @@ public data class PlacementSafeArea internal constructor(
             }
         }
 
-        private fun autoModes(size: ConstrainedSize, position: Position?): SafeAreaInsets.Edges {
+        /**
+         * Returns the edges a placement reaches: the edges it is anchored to, and both edges of an
+         * axis it fills (`100%` on that axis, no max below `100%`, and no aspect ratio).
+         *
+         * @param size the placement's declared size.
+         * @param position the placement's position; null is centred on both axes.
+         * @return whether the placement reaches each logical edge.
+         */
+        fun reachedEdges(size: ConstrainedSize, position: Position?): ReachedEdges {
             val fillsWidth = fills(size.width, size.maxWidth, size.aspectRatio)
             val fillsHeight = fills(size.height, size.maxHeight, size.aspectRatio)
+            return ReachedEdges(
+                top = fillsHeight || position?.vertical == VerticalPosition.TOP,
+                bottom = fillsHeight || position?.vertical == VerticalPosition.BOTTOM,
+                start = fillsWidth || position?.horizontal == HorizontalPosition.START,
+                end = fillsWidth || position?.horizontal == HorizontalPosition.END
+            )
+        }
+
+        private fun autoModes(size: ConstrainedSize, position: Position?): SafeAreaInsets.Edges {
+            val reached = reachedEdges(size, position)
             fun mode(reached: Boolean) = if (reached) SafeAreaMode.CASCADE else SafeAreaMode.RESPECT
             return SafeAreaInsets.Edges(
-                top = mode(fillsHeight || position?.vertical == VerticalPosition.TOP),
-                bottom = mode(fillsHeight || position?.vertical == VerticalPosition.BOTTOM),
-                start = mode(fillsWidth || position?.horizontal == HorizontalPosition.START),
-                end = mode(fillsWidth || position?.horizontal == HorizontalPosition.END)
+                top = mode(reached.top),
+                bottom = mode(reached.bottom),
+                start = mode(reached.start),
+                end = mode(reached.end)
             )
         }
 
@@ -116,6 +134,9 @@ public data class PlacementSafeArea internal constructor(
             (max == null || (max.isPercent() && max.getFloat() >= 1f))
     }
 }
+
+/** Whether a placement reaches each logical edge of its region; see [PlacementSafeArea.reachedEdges]. */
+internal data class ReachedEdges(val top: Boolean, val bottom: Boolean, val start: Boolean, val end: Boolean)
 
 /**
  * Returns the margin on each physical edge in pixels, with start and end placed by layout direction.
