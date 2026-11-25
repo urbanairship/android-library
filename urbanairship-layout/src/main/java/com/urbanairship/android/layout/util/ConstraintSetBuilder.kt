@@ -22,20 +22,18 @@ public class ConstraintSetBuilder private constructor(
 ) {
 
     public fun constrainWithinParent(viewId: Int, margin: Margin? = null): ConstraintSetBuilder {
-        if (margin == null) {
-            constraints.addToHorizontalChain(
-                viewId, ConstraintSet.PARENT_ID, ConstraintSet.PARENT_ID
-            )
-            constraints.addToVerticalChain(viewId, ConstraintSet.PARENT_ID, ConstraintSet.PARENT_ID)
-        } else {
-            addToHorizontalChain(
-                viewId, ConstraintSet.PARENT_ID, ConstraintSet.PARENT_ID, margin.start, margin.end
-            )
-            addToVerticalChain(
-                viewId, ConstraintSet.PARENT_ID, ConstraintSet.PARENT_ID, margin.top, margin.bottom
-            )
-        }
-        return this
+        // Start and end rather than left and right, so a horizontal bias mirrors in right-to-left as the margins do.
+        constraints.connect(
+            viewId, ConstraintSet.START, ConstraintSet.PARENT_ID, ConstraintSet.START,
+            ResourceUtils.dpToPx(context, margin?.start ?: 0).toInt()
+        )
+        constraints.connect(
+            viewId, ConstraintSet.END, ConstraintSet.PARENT_ID, ConstraintSet.END,
+            ResourceUtils.dpToPx(context, margin?.end ?: 0).toInt()
+        )
+        return addToVerticalChain(
+            viewId, ConstraintSet.PARENT_ID, ConstraintSet.PARENT_ID, margin?.top ?: 0, margin?.bottom ?: 0
+        )
     }
 
     /**
