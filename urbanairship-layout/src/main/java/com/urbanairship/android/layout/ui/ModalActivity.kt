@@ -303,4 +303,3 @@ public class ModalActivity : AppCompatActivity() {
         private const val KEY_DISPLAY_TIME = "display_time"
     }
 }
-
