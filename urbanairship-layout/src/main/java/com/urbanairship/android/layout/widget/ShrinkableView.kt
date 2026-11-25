@@ -8,4 +8,7 @@ internal interface ShrinkableView {
 
     /** Returns whether or not this view should be considered for shrinking. */
     fun isShrinkable(): Boolean
+
+    /** Returns whether this view can give up room along [horizontal] when it is shrunk. */
+    fun isShrinkable(horizontal: Boolean): Boolean = isShrinkable()
 }

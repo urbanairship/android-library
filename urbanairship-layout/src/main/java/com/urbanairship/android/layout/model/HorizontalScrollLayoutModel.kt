@@ -29,6 +29,8 @@ internal class HorizontalScrollLayoutModel(
 
 
     /** Wraps a view without resizing it, so what it wraps answers for it. */
+    override var isShrinkable: Boolean = true
+
     override fun establishesLength(direction: Direction): Boolean =
         view.establishesLength(direction)
 

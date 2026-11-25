@@ -265,7 +265,7 @@ internal open class WeightlessLinearLayout @JvmOverloads constructor(
         if (declared != ViewGroup.LayoutParams.WRAP_CONTENT || percent != 0f || lp.aspectRatio != 0f) {
             return false
         }
-        if (this !is ShrinkableView || !isShrinkable()) return false
+        if (this !is ShrinkableView || !isShrinkable(horizontal)) return false
 
         return this !is WeightlessLinearLayout ||
                 (0..<childCount).any { stackChildAt(it)?.givesOnShrink(horizontal) == true }
