@@ -4,6 +4,7 @@ package com.urbanairship.android.layout.ui
 import android.app.Activity
 import android.content.pm.ApplicationInfo
 import android.os.Looper
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -83,6 +84,8 @@ public class ThomasBannerSafeAreaTest {
     /**
      * A banner at [horizontal] and [vertical] whose placement has [fields], holding a container
      * whose one item respects every edge, that the host dispatches [received] to.
+     *
+     * The banner sits at the bottom of a host that ends [hostBottomInset] pixels above the window's bottom.
      */
     private fun banner(
         fields: String,
@@ -90,7 +93,8 @@ public class ThomasBannerSafeAreaTest {
         horizontal: String = "center",
         vertical: String = "top",
         size: String = """{"width": "100%", "height": "auto"}""",
-        rtl: Boolean = false
+        rtl: Boolean = false,
+        hostBottomInset: Int = 0
     ): ThomasBannerView {
         val scene = """
             {"version": 1,
@@ -119,7 +123,8 @@ public class ThomasBannerSafeAreaTest {
         val banner = ThomasBannerView(activity, model, layout.presentation as BannerPresentation, viewEnv)
         activity.setContentView(FrameLayout(activity).apply {
             if (rtl) layoutDirection = View.LAYOUT_DIRECTION_RTL
-            addView(banner, FrameLayout.LayoutParams(300, ViewGroup.LayoutParams.WRAP_CONTENT))
+            setPadding(0, 0, 0, hostBottomInset)
+            addView(banner, FrameLayout.LayoutParams(300, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
         })
         settle()
         ViewCompat.dispatchApplyWindowInsets(banner, received)
@@ -354,6 +359,27 @@ public class ThomasBannerSafeAreaTest {
         banner.viewTreeObserver.dispatchOnGlobalLayout()
 
         assertEquals(Insets.of(0, 0, 0, 300), padding(banner))
+    }
+
+    @Test
+    @Config(sdk = [29, 34])
+    public fun testABottomBannerInAHostThatResizesForTheKeyboardClearsOnlyThePartItOverlaps() {
+        // Below API 30 androidx reports the whole IME even when adjustResize already moved the host above it.
+        @Suppress("DEPRECATION")
+        val withKeyboard = WindowInsetsCompat.Builder()
+            .setInsets(WindowInsetsCompat.Type.systemBars(), bars)
+            .setStableInsets(bars)
+            .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, 300))
+            .build()
+        every { ViewCompat.getRootWindowInsets(any()) } returns withKeyboard
+
+        for ((hostBottomInset, cleared) in listOf(300 to 0, 100 to 200)) {
+            val banner = banner(""""ignore_safe_area": true""", withKeyboard, vertical = "bottom", hostBottomInset = hostBottomInset)
+            banner.viewTreeObserver.dispatchOnGlobalLayout()
+            settle()
+
+            assertEquals("host ends $hostBottomInset px above the window bottom", cleared, padding(banner).bottom)
+        }
     }
 
     @Test

@@ -159,11 +159,11 @@ public class ThomasBannerView internal constructor(
     /** The insets the host last dispatched to the banner, the most a `cascade` edge can hand down. */
     private var receivedInsets: WindowInsetsCompat? = null
 
-    /** The IME height the bottom padding last cleared, in pixels. */
+    /** The part of the IME the bottom padding last cleared, in pixels. */
     private var clearedKeyboard = 0
 
     /**
-     * Re-applies the insets when the IME's height changes below API 30.
+     * Re-applies the insets when the part of the IME the banner overlaps changes below API 30.
      *
      * There a host in `adjustPan` pans its window for the IME without dispatching insets, so
      * [dispatchApplyWindowInsets] never sees the keyboard; [ViewCompat.getRootWindowInsets] does,
@@ -175,7 +175,26 @@ public class ThomasBannerView internal constructor(
             return@OnGlobalLayoutListener
         }
         val ime = ViewCompat.getRootWindowInsets(this)?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0
-        if (ime != clearedKeyboard) applyWindowInsets()
+        if (keyboardOverlap(ime) != clearedKeyboard) applyWindowInsets()
+    }
+
+    /**
+     * Returns how much of an IME [imeBottom] pixels tall, counted from the window's bottom, this view overlaps.
+     *
+     * A host that resizes for the IME (`adjustResize` without edge-to-edge) already ends above it:
+     * below API 30 androidx still reports the whole IME there, so clearing it all would float the
+     * banner a keyboard's height above the keyboard.
+     *
+     * @param imeBottom the IME's bottom inset from the root window insets.
+     * @return the pixels of [imeBottom] below this view's bottom, or all of it before the first layout.
+     */
+    private fun keyboardOverlap(imeBottom: Int): Int {
+        if (imeBottom == 0 || !isLaidOut) return imeBottom
+        val location = IntArray(2)
+        getLocationInWindow(location)
+        // A slide or drag in the host can move the banner past the window's bottom.
+        val aboveWindowBottom = maxOf(0, rootView.height - (location[1] + height))
+        return maxOf(0, imeBottom - aboveWindowBottom)
     }
 
     /**
@@ -201,8 +220,9 @@ public class ThomasBannerView internal constructor(
      * `80%`-wide one centred at the bottom keeps clear of the bottom only. A reached edge is padded
      * by its inset, read from [ViewCompat.getRootWindowInsets] so it doesn't depend on what the host
      * consumed, when the edge is respected or the region is the safe area. A banner that reaches the
-     * bottom also clears the IME whatever that edge's mode, and hands its frame the bottom inset less
-     * the IME, so content above the keyboard doesn't also clear the navigation bar.
+     * bottom also clears the part of the IME it overlaps whatever that edge's mode, and hands its
+     * frame the bottom inset less that part, so content above the keyboard doesn't also clear the
+     * navigation bar.
      */
     private fun applyWindowInsets() {
         val insets = ViewCompat.getRootWindowInsets(this) ?: return
@@ -219,7 +239,7 @@ public class ThomasBannerView internal constructor(
         fun clear(isReached: Boolean, respectedInset: Int, regionInset: Int) =
             if (isReached) maxOf(respectedInset, regionInset) else 0
         // The IME counts from the window's bottom, so it covers the navigation bar too.
-        val keyboard = if (reached.bottom) ime.bottom else 0
+        val keyboard = if (reached.bottom) keyboardOverlap(ime.bottom) else 0
         clearedKeyboard = keyboard
         updatePadding(
             left = clear(if (isRtl) reached.end else reached.start, respected.left, region.left),
