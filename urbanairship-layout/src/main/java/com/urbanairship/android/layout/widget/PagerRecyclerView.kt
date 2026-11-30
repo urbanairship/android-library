@@ -8,6 +8,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
+import android.view.ViewGroup
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
@@ -22,6 +23,7 @@ import com.urbanairship.UALog
 import com.urbanairship.android.layout.environment.ViewEnvironment
 import com.urbanairship.android.layout.info.AccessibilityAction
 import com.urbanairship.android.layout.model.AnyModel
+import com.urbanairship.android.layout.model.BaseModel
 import com.urbanairship.android.layout.model.PagerModel
 import com.urbanairship.android.layout.view.PagerView
 import kotlin.math.abs
@@ -160,8 +162,36 @@ internal class PagerRecyclerView(
         }
     }
 
+    /**
+     * Each page's own height from the last time it was measured. Keyed by page, so a branch that
+     * reroutes the pager keeps the heights of pages still on it: page 0 is often off screen, and
+     * nothing would measure it again.
+     */
+    private val pageHeights = mutableMapOf<BaseModel<*, *, *>, Int>()
+
+    /** The height last measured for the page at [position], if it has been measured. */
+    private fun pageHeightAt(position: Int): Int? =
+        if (position in 0 until adapter.itemCount) pageHeights[adapter.getItemAtPosition(position)] else null
+
+    /**
+     * The page an auto-height pager is sized for: the one being paged to, from the moment the
+     * page change starts, so the pager resizes alongside the slide rather than after it settles.
+     */
+    private var sizedFor = 0
+
+    /** Sizes the pager for [position] if it isn't already, re-measuring when it hugs its pages. */
+    private fun sizeFor(position: Int) {
+        if (position == NO_POSITION || position == sizedFor) return
+        sizedFor = position
+        // Posted: a scroll callback can arrive mid-layout, where a request would be dropped.
+        if (adapter.hugsPages) post { requestLayout() }
+    }
+
     fun refresh() {
-        adapter.setItems(model.pages)
+        if (adapter.setItems(model.pages)) {
+            pageHeights.keys.retainAll(model.pages.toSet())
+            requestLayout()
+        }
     }
 
     fun configure() {
@@ -233,6 +263,7 @@ internal class PagerRecyclerView(
         hadFocusDuringScroll = hadFocusDuringScroll || hasFocus()
         if (displayed != NO_POSITION) holdFocusDuringScroll()
 
+        sizeFor(position)
         if (animate) {
             smoothScrollToPosition(position)
         } else {
@@ -291,6 +322,67 @@ internal class PagerRecyclerView(
         return (position * width + pushedOut).toFloat()
     }
 
+    /**
+     * Sizes a pager with no height of its own as iOS does: as tall as the taller of its first page
+     * and the page showing, with a shorter page centred.
+     *
+     * A wrap-content `RecyclerView` takes its height from whatever pages its first layout placed
+     * and never measures again on a page turn, so on its own it stays at the first page's height
+     * and clips a taller one. Pages of 60, 300, 30 and 200 come out 60, 300, 60 and 200.
+     */
+    override fun onMeasure(widthSpec: Int, heightSpec: Int) {
+        val hugs = MeasureSpec.getMode(heightSpec) != MeasureSpec.EXACTLY
+        if (::adapter.isInitialized && adapter.hugsPages != hugs) {
+            adapter.hugsPages = hugs
+            for (index in 0 until childCount) {
+                (getChildAt(index) as? ViewGroup)?.let(adapter::placePage)
+            }
+        }
+
+        super.onMeasure(widthSpec, heightSpec)
+        if (!hugs) return
+
+        measurePages(heightSpec)
+        // At rest the page showing is the one sized for; mid-change, the one being paged to.
+        if (scrollState == SCROLL_STATE_IDLE && !isInternalScroll) {
+            getDisplayedItemPosition().takeIf { it != NO_POSITION }?.let { sizedFor = it }
+        }
+        val tallest = maxOf(pageHeightAt(0) ?: 0, pageHeightAt(sizedFor) ?: 0)
+        if (tallest == 0) return
+        setMeasuredDimension(measuredWidth, resolveSize(tallest + paddingTop + paddingBottom, heightSpec))
+    }
+
+    /**
+     * Measures each laid-out page at its own height, within what the pager may take.
+     *
+     * Asked directly rather than read back: `RecyclerView` keeps a page's last measurement while
+     * it still fits the spec, and a page laid out in a shorter row would never grow past it.
+     */
+    private fun measurePages(heightSpec: Int) {
+        val limit = MeasureSpec.getSize(heightSpec)
+        val isLimited = MeasureSpec.getMode(heightSpec) != MeasureSpec.UNSPECIFIED
+        val pageHeightSpec = when {
+            isLimited -> MeasureSpec.makeMeasureSpec(limit, MeasureSpec.AT_MOST)
+            else -> MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+        }
+        for (index in 0 until childCount) {
+            val holder = getChildAt(index) as? ViewGroup ?: continue
+            val position = getChildAdapterPosition(holder)
+            val page = holder.getChildAt(0) ?: continue
+            if (position == NO_POSITION || position >= adapter.itemCount) continue
+            val item = adapter.getItemAtPosition(position)
+            page.measure(MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.EXACTLY), pageHeightSpec)
+            val measured = page.measuredHeight
+            // A parent's second pass can offer less room than its first; a page cut to that room
+            // keeps the taller height it measured before.
+            pageHeights[item] = if (isLimited && measured >= limit) {
+                maxOf(measured, pageHeights[item] ?: 0)
+            } else {
+                measured
+            }
+        }
+    }
+
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
         super.onLayout(changed, l, t, r, b)
         // A parallax background reads this before the first scroll, not just after: a pager
@@ -308,6 +400,15 @@ internal class PagerRecyclerView(
             // through a second animation of our own could only lag behind whatever curve the
             // RecyclerView's own snap actually used.
             listener?.onContentOffsetChanged(contentOffset())
+            // A swipe is sized for the page nearest the centre as it passes; Next and Back
+            // already sized for their target in `scrollTo`.
+            if (!isInternalScroll) sizeFor(getDisplayedItemPosition())
+            // The page sized for may only attach once the slide brings it in, unmeasured.
+            if (adapter.hugsPages && pageHeightAt(sizedFor) == null &&
+                findViewHolderForAdapterPosition(sizedFor) != null
+            ) {
+                post { requestLayout() }
+            }
         }
 
         override fun onScrollStateChanged(v: RecyclerView, state: Int) {
@@ -343,9 +444,13 @@ internal class PagerRecyclerView(
             if (state == SCROLL_STATE_IDLE) {
                 val position: Int = getDisplayedItemPosition()
                 UALog.v { "ThomasPager RecyclerView IDLE position=$position previousPosition=$previousPosition isInternalScroll=$isInternalScroll" }
+                // Also when a page change snapped back short of the page it was sized for.
+                sizeFor(position)
                 if (position != NO_POSITION && position != previousPosition) {
                     listener?.onScrollTo(position, isInternalScroll)
                     previousPosition = position
+                    // Settled: whatever the slide measured, measure the resting page once more.
+                    if (adapter.hugsPages) requestLayout()
                 } else if (position != NO_POSITION && isInternalScroll) {
                     // Scroll ended at the same position — the programmatic scroll
                     // was interrupted/snapped back. Notify so state can be corrected.
@@ -602,8 +707,13 @@ internal class PagerRecyclerView(
             return MILLISECONDS_PER_INCH / displayMetrics.densityDpi
         }
 
+        // At a fixed speed a page change grows with the page's width, to well over a second on a tablet.
+        override fun calculateTimeForDeceleration(dx: Int): Int =
+            minOf(super.calculateTimeForDeceleration(dx), MAX_PAGE_CHANGE_MS)
+
         companion object {
             const val MILLISECONDS_PER_INCH = 65f
+            const val MAX_PAGE_CHANGE_MS = 500
         }
     }
 

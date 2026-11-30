@@ -14,6 +14,7 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
@@ -35,6 +36,7 @@ import com.urbanairship.android.layout.property.Size
 import com.urbanairship.android.layout.property.VerticalPosition
 import com.urbanairship.android.layout.property.Video
 import com.urbanairship.android.layout.property.hasTapHandler
+import com.urbanairship.android.layout.util.CachedVideoResponse
 import com.urbanairship.android.layout.util.LayoutUtils
 import com.urbanairship.android.layout.util.ResourceUtils
 import com.urbanairship.android.layout.util.ThomasImageSizeResolver
@@ -50,6 +52,7 @@ import com.urbanairship.app.FilteredActivityListener
 import com.urbanairship.app.SimpleActivityListener
 import com.urbanairship.images.ImageRequestOptions
 import com.urbanairship.util.ManifestUtils
+import java.io.File
 import java.lang.ref.WeakReference
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -112,6 +115,10 @@ internal class MediaView(
     private var newBackground: Background? = null
     private var currentState: ThomasState? = null
     private var lastMediaUrl: String? = null
+
+    /** The remote URL of the `video` being shown and its local copy, when it was downloaded before display. */
+    @Volatile
+    private var cachedVideo: Pair<String, File>? = null
     private var webContentLoader: Runnable? = null
     private var imageContentLoader: ((String) -> Unit)? = null
 
@@ -628,6 +635,8 @@ internal class MediaView(
 
                         val muted = currentVideoState?.muted ?: video.muted
 
+                        cachedVideo = viewEnvironment.imageCache()?.get(resolvedUrl)?.let { resolvedUrl to File(it.path) }
+
                         weakWebView.loadData(
                             String.format(
                                 VIDEO_HTML_FORMAT,
@@ -700,6 +709,14 @@ internal class MediaView(
             override fun onPageFinished(webView: WebView) {
                 webView.visibility = VISIBLE
                 progressBar.visibility = GONE
+            }
+
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                val cached = cachedVideo
+                if (cached != null && CachedVideoResponse.matches(request.url, cached.first)) {
+                    CachedVideoResponse.create(cached.second, cached.first, request.requestHeaders)?.let { return it }
+                }
+                return super.shouldInterceptRequest(view, request)
             }
         }
 

@@ -7,6 +7,7 @@ import com.urbanairship.automation.engine.AutomationScheduleData
 import com.urbanairship.automation.engine.AutomationScheduleState
 import com.urbanairship.automation.engine.AutomationStore
 import com.urbanairship.automation.engine.PreparedScheduleInfo
+import com.urbanairship.automation.engine.TriggerEntity
 import com.urbanairship.automation.engine.TriggeringInfo
 import com.urbanairship.automation.engine.triggerprocessor.TriggerData
 import com.urbanairship.deferred.DeferredTriggerContext
@@ -258,6 +259,36 @@ public class AutomationStoreTest {
         // Delete triggers to make sure it doesn't crash with more than 999 parameters
         store.deleteTriggers(scheduleIds[1999], triggerIds)
         assertNull(store.getTrigger("1999", "1999"))
+    }
+
+    @Test
+    public fun testInsertMigratedSchedules(): TestResult = runTest {
+        val trigger = TriggerData(scheduleId = "foo", triggerId = "trigger")
+
+        store.insertMigratedSchedules(listOf(makeSchedule("foo")), listOf(trigger))
+
+        assertNotNull(store.getSchedule("foo"))
+        assertNotNull(store.getTrigger("foo", "trigger"))
+    }
+
+    @Test
+    public fun testInsertMigratedSchedulesSkipsBatchWhenAnyExists(): TestResult = runTest {
+        store.upsertSchedules(listOf("foo")) { _, _ -> makeSchedule("foo") }
+        val trigger = TriggerData(scheduleId = "bar", triggerId = "trigger")
+
+        store.insertMigratedSchedules(listOf(makeSchedule("foo"), makeSchedule("bar")), listOf(trigger))
+
+        assertNull(store.getSchedule("bar"))
+        assertNull(store.getTrigger("bar", "trigger"))
+    }
+
+    @Test
+    public fun testGetTriggerUnparsableRowReturnsNull(): TestResult = runTest {
+        store.dao.upsertTriggers(
+            listOf(TriggerEntity(triggerId = "trigger", scheduleId = "foo", state = JsonValue.wrap("not a trigger")))
+        )
+
+        assertNull(store.getTrigger("foo", "trigger"))
     }
 
     @Test

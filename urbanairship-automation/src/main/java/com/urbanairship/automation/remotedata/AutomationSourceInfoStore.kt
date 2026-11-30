@@ -99,12 +99,56 @@ internal class AutomationSourceInfoStore(
 ) {
 
     suspend fun getSourceInfo(source: RemoteDataSource, contactID: String?): AutomationSourceInfo? {
-        return dataStore.get(infoKey(source, contactID)) ?: recoverSource(source, contactID)
+        val key = infoKey(source, contactID)
+        val info = dataStore.get(key) ?: recoverSource(source, contactID) ?: return null
+        // A checkpoint saved before the last invalidation describes schedules the store may no longer hold.
+        return info.takeIf { checkpointGeneration(key) == currentGeneration() }
     }
 
-    suspend fun setSourceInfo(info: AutomationSourceInfo, source: RemoteDataSource, contactID: String?) {
-        dataStore.put(infoKey(source, contactID), info)
+    /**
+     * Saves the checkpoint for a source.
+     *
+     * @param info The checkpoint.
+     * @param source The remote-data source.
+     * @param contactID The contact the checkpoint belongs to, for the contact source.
+     * @param generation The [currentGeneration] read before the sync that produced [info]; a
+     * checkpoint stamped with an older one reads as missing, so a sync that overlapped an
+     * invalidation runs again.
+     */
+    suspend fun setSourceInfo(
+        info: AutomationSourceInfo,
+        source: RemoteDataSource,
+        contactID: String?,
+        generation: Long? = null
+    ) {
+        val key = infoKey(source, contactID)
+        dataStore.put(key, info)
+        dataStore.put(generationKey(key), generation ?: currentGeneration())
     }
+
+    /**
+     * Makes every saved checkpoint read as missing, so the next sync of each source writes all of
+     * its schedules again.
+     *
+     * For when the automation store lost its schedules but the checkpoints still say they are
+     * applied. Covers contact checkpoints for every contact ID, without listing them.
+     */
+    suspend fun invalidateCheckpoints() {
+        dataStore.put(GENERATION_KEY, currentGeneration() + 1)
+    }
+
+    /**
+     * Returns the number of times the checkpoints were invalidated.
+     *
+     * @return The current generation.
+     */
+    suspend fun currentGeneration(): Long = dataStore.get(GENERATION_KEY) ?: 0
+
+    private suspend fun checkpointGeneration(key: AsyncPrefKey<AutomationSourceInfo>): Long =
+        dataStore.get(generationKey(key)) ?: 0
+
+    private fun generationKey(key: AsyncPrefKey<AutomationSourceInfo>): AsyncPrefKey<Long> =
+        AsyncPrefKey.long("${key.name}.generation")
 
     private fun infoKey(source: RemoteDataSource, contactID: String?): AsyncPrefKey<AutomationSourceInfo> {
         val name = when (source) {
@@ -163,6 +207,7 @@ internal class AutomationSourceInfoStore(
 
     companion object {
         private const val SOURCE_INFO_KEY_PREFIX = "AutomationSourceInfo"
+        private val GENERATION_KEY = AsyncPrefKey.long("$SOURCE_INFO_KEY_PREFIX.generation")
 
         // Legacy store keys
         private val LEGACY_APP_LAST_PAYLOAD_TIMESTAMP_KEY = AsyncPrefKey.long("com.urbanairship.iam.data.LAST_PAYLOAD_TIMESTAMP")

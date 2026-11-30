@@ -11,6 +11,7 @@ import android.util.SparseBooleanArray
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.WindowInsets
 import android.widget.FrameLayout
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.graphics.Insets
@@ -29,6 +30,7 @@ import com.urbanairship.android.layout.property.Margin
 import com.urbanairship.android.layout.util.ConstraintSetBuilder
 import com.urbanairship.android.layout.util.LayoutUtils
 import com.urbanairship.android.layout.util.ResourceUtils
+import com.urbanairship.android.layout.util.isLayoutRtl
 import com.urbanairship.android.layout.property.Size
 import com.urbanairship.android.layout.widget.AutoSizeProvider
 import com.urbanairship.android.layout.widget.BackgroundsPainter
@@ -44,7 +46,6 @@ import com.urbanairship.android.layout.widget.statesLength
 import com.urbanairship.android.layout.widget.ItemWrapper
 import com.urbanairship.android.layout.widget.LengthBasisProvider
 import com.urbanairship.android.layout.widget.ShrinkableView
-import androidx.core.view.OnApplyWindowInsetsListener as OnApplyWindowInsetsListenerCompat
 
 internal class ContainerLayoutView(
     context: Context,
@@ -78,6 +79,7 @@ internal class ContainerLayoutView(
     // the item rather than the frame: the frame's params are ours to rewrite during measurement,
     // while the declaration never changes.
     private val itemDeclarations = mutableListOf<Pair<Size, View>>()
+    private val insetsHandler: WindowInsetsHandler
 
     // Never touched by measure/layout above -- see `BackgroundsPainter`.
     private val backgroundsPainter = BackgroundsPainter(context, viewEnvironment) {
@@ -104,7 +106,7 @@ internal class ContainerLayoutView(
         videoBackgrounds.addTo(this)
         addItems(model.items, constraintBuilder)
         constraintBuilder.build().applyTo(this)
-        ViewCompat.setOnApplyWindowInsetsListener(this, WindowInsetsListener(constraintBuilder))
+        insetsHandler = WindowInsetsHandler(constraintBuilder)
 
         layoutTransition = LayoutTransition().apply {
             // Prevent unwanted flickering when switching visibility between two views
@@ -665,18 +667,59 @@ internal class ContainerLayoutView(
         }
     }
 
-    private inner class WindowInsetsListener(
+    /**
+     * Applies [insets] to the item frames, each one once, and returns them unchanged.
+     *
+     * Skips `ViewGroup`'s dispatch, which would redispatch to every frame after
+     * [WindowInsetsHandler] gave each its own insets, overwriting what an `ignore_safe_area`
+     * frame received.
+     *
+     * @param insets the insets from our parent.
+     * @return [insets], unconsumed.
+     */
+    override fun dispatchApplyWindowInsets(insets: WindowInsets): WindowInsets {
+        insetsHandler.apply(WindowInsetsCompat.toWindowInsetsCompat(insets, this))
+        return insets
+    }
+
+    override fun onRtlPropertiesChanged(layoutDirection: Int) {
+        super.onRtlPropertiesChanged(layoutDirection)
+        // A direction change alone redispatches no insets, e.g. a locale change the host
+        // activity handles itself, or an ancestor's layoutDirection set at runtime.
+        if (insetsHandler.marginsNeedRebuild(layoutDirection == LAYOUT_DIRECTION_RTL)) {
+            ViewCompat.requestApplyInsets(this)
+        }
+    }
+
+    private inner class WindowInsetsHandler(
         private val constraintBuilder: ConstraintSetBuilder
-    ) : OnApplyWindowInsetsListenerCompat {
-        override fun onApplyWindowInsets(
-            v: View,
-            windowInsets: WindowInsetsCompat
-        ): WindowInsetsCompat {
-            val applied = ViewCompat.onApplyWindowInsets(v, windowInsets)
+    ) {
+        // What the frames' margins were last built from; construction applies no insets.
+        private var marginInsets = Insets.NONE
+        private var marginsRtl = false
+        private var hasInsets = false
+
+        /**
+         * Returns whether the margins were built from insets for the other direction.
+         *
+         * False before any insets arrive: the first dispatch builds them for the current direction.
+         * @param isRtl the direction the container now resolves to.
+         * @return true if insets need redispatching to move the margins.
+         */
+        fun marginsNeedRebuild(isRtl: Boolean): Boolean = hasInsets && isRtl != marginsRtl
+
+        // Not through View.onApplyWindowInsets: outside View.dispatchApplyWindowInsets it falls
+        // back to fitSystemWindows, which dispatches to us again.
+        fun apply(applied: WindowInsetsCompat) {
+            if (applied.isConsumed) return
+            hasInsets = true
             val insets = applied.getInsets(WindowInsetsCompat.Type.systemBars())
-            if (applied.isConsumed || insets == Insets.NONE) {
-                return WindowInsetsCompat.CONSUMED
-            }
+            val isRtl = this@ContainerLayoutView.isLayoutRtl
+            // Zero system bars still dispatch: children need the IME and cutout insets, and
+            // margins built from earlier non-zero insets need resetting.
+            val updateMargins = insets != marginInsets || isRtl != marginsRtl
+            marginInsets = insets
+            marginsRtl = isRtl
 
             var constraintsChanged = false
             for (i in 0 until childCount) {
@@ -688,16 +731,17 @@ internal class ContainerLayoutView(
                     ViewCompat.dispatchApplyWindowInsets(child, applied)
                 } else {
                     ViewCompat.dispatchApplyWindowInsets(child, applied.inset(insets))
-                    // Handle insets by adding onto the child frame's margins.
-                    val margin = frameMargins[child.id]
-                    constraintBuilder.margin(margin, insets, child.id)
-                    constraintsChanged = true
+                    if (updateMargins) {
+                        // Handle insets by adding onto the child frame's margins.
+                        val margin = frameMargins[child.id]
+                        constraintBuilder.margin(margin, insets, isRtl, child.id)
+                        constraintsChanged = true
+                    }
                 }
             }
             if (constraintsChanged) {
                 constraintBuilder.build().applyTo(this@ContainerLayoutView)
             }
-            return applied.inset(insets)
         }
     }
 

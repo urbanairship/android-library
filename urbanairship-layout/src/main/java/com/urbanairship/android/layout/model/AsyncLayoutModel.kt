@@ -29,6 +29,7 @@ import com.urbanairship.util.UAHttpStatusUtil
 import java.io.File
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -185,14 +186,11 @@ internal class AsyncLayoutModel(
     }
 
     private suspend fun cacheAssets(layout: ViewInfo): ImageCache? {
-        val assets = UrlInfo.from(layout).mapNotNull {
-            when(it.type) {
-                UrlInfo.UrlType.IMAGE -> it.url
-                else -> null
-            }
-        }
+        val urlInfos = UrlInfo.from(layout).filter { it.prefetch }
+        val imageUrls = urlInfos.filter { it.type == UrlInfo.UrlType.IMAGE }.map { it.url }
+        val videoUrls = urlInfos.filter { it.type == UrlInfo.UrlType.VIDEO }.map { it.url }
 
-        if (assets.isEmpty()) {
+        if (imageUrls.isEmpty() && videoUrls.isEmpty()) {
             return null
         }
 
@@ -201,7 +199,21 @@ internal class AsyncLayoutModel(
             return null
         }
 
-        val storage = manager.cacheAsset(viewInfo.identifier, assets).getOrNull() ?: return null
+        val result = if (videoUrls.isEmpty()) {
+            manager.cacheAsset(viewInfo.identifier, imageUrls)
+        } else {
+            try {
+                manager.cacheAsset(viewInfo.identifier, imageUrls + videoUrls)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Video prefetch is best effort, an uncached video streams once displayed
+                UALog.d(e) { "Failed to cache video for ${viewInfo.identifier}, it will stream instead" }
+                manager.cacheAsset(viewInfo.identifier, imageUrls)
+            }
+        }
+
+        val storage = result.getOrNull() ?: return null
 
         return NonExtendableImageCache { url ->
             storage.cacheUri(url)?.path?.let {

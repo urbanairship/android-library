@@ -1,5 +1,6 @@
 package com.urbanairship.android.layout.util
 
+import android.net.Uri
 import com.urbanairship.android.layout.info.HasBackgrounds
 import com.urbanairship.android.layout.info.HasParallaxBackgrounds
 import com.urbanairship.android.layout.info.ImageButtonInfo
@@ -17,7 +18,13 @@ import com.urbanairship.android.layout.property.MediaType
 public class UrlInfo(
     public val type: UrlType,
     public val url: String,
-    public val requiresNetwork: Boolean = true
+    public val requiresNetwork: Boolean = true,
+    /**
+     * Whether the url is downloaded before display. Images are by default; a plain `video` file
+     * only when its layout opts in. YouTube and Vimeo are web embeds and can't be downloaded
+     * ahead of time.
+     */
+    public val prefetch: Boolean = type == UrlType.IMAGE
 ) {
     public enum class UrlType {
         WEB_PAGE,
@@ -55,11 +62,18 @@ public class UrlInfo(
                         MediaType.YOUTUBE,
                         MediaType.VIMEO -> UrlType.VIDEO
                     }
-                    result.add(UrlInfo(urlType, info.url))
-                    info.urlSelectors.mapTo(result) { UrlInfo(urlType, it.url) }
-                    info.viewOverrides?.url?.forEach { it.value?.let { url -> result.add(UrlInfo(urlType, url)) } }
+                    fun urlInfo(url: String) = UrlInfo(
+                        urlType, url, prefetch = when (info.mediaType) {
+                            MediaType.IMAGE -> info.prefetch
+                            MediaType.VIDEO -> info.prefetch && !isStreamingManifest(url)
+                            MediaType.YOUTUBE, MediaType.VIMEO -> false
+                        }
+                    )
+                    result.add(urlInfo(info.url))
+                    info.urlSelectors.mapTo(result) { urlInfo(it.url) }
+                    info.viewOverrides?.url?.forEach { it.value?.let { url -> result.add(urlInfo(url)) } }
                     info.viewOverrides?.urlSelectors?.forEach { override ->
-                        override.value?.mapTo(result) { UrlInfo(urlType, it.url) }
+                        override.value?.mapTo(result) { urlInfo(it.url) }
                     }
                 }
                 is ImageButtonInfo -> {
@@ -114,6 +128,15 @@ public class UrlInfo(
             }
 
             return result
+        }
+
+        /**
+         * HLS and DASH manifests always stream rather than being downloaded: a local copy of
+         * the manifest alone can't play.
+         */
+        private fun isStreamingManifest(url: String): Boolean {
+            val path = Uri.parse(url).path?.lowercase() ?: return false
+            return path.endsWith(".m3u8") || path.endsWith(".mpd")
         }
 
         /** A view's own `backgrounds`, whether or not they can carry `parallax`. */

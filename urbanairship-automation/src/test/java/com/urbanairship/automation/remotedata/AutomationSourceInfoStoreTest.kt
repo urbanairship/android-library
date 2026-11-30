@@ -43,6 +43,35 @@ public class AutomationSourceInfoStoreTest {
     }
 
     @Test
+    public fun testInvalidatedCheckpointsReadAsMissingUntilSavedAgain(): TestResult = runTest {
+        val sourceInfo = AutomationSourceInfo(null, clock.now(), "17.9.9")
+        infoStore.setSourceInfo(sourceInfo, RemoteDataSource.APP, null)
+        infoStore.setSourceInfo(sourceInfo, RemoteDataSource.CONTACT, "foo")
+        infoStore.setSourceInfo(sourceInfo, RemoteDataSource.CONTACT, "bar")
+
+        infoStore.invalidateCheckpoints()
+
+        assertNull(infoStore.getSourceInfo(RemoteDataSource.APP, null))
+        assertNull(infoStore.getSourceInfo(RemoteDataSource.CONTACT, "foo"))
+        assertNull(infoStore.getSourceInfo(RemoteDataSource.CONTACT, "bar"))
+
+        infoStore.setSourceInfo(sourceInfo, RemoteDataSource.CONTACT, "foo")
+        assertEquals(sourceInfo, infoStore.getSourceInfo(RemoteDataSource.CONTACT, "foo"))
+        assertNull(infoStore.getSourceInfo(RemoteDataSource.CONTACT, "bar"))
+    }
+
+    @Test
+    public fun testCheckpointFromASyncThatOverlappedAnInvalidationReadsAsMissing(): TestResult = runTest {
+        val sourceInfo = AutomationSourceInfo(null, clock.now(), "17.9.9")
+        val generation = infoStore.currentGeneration()
+
+        infoStore.invalidateCheckpoints()
+        infoStore.setSourceInfo(sourceInfo, RemoteDataSource.APP, null, generation)
+
+        assertNull(infoStore.getSourceInfo(RemoteDataSource.APP, null))
+    }
+
+    @Test
     public fun testFailedSchedulesRoundTrip(): TestResult = runTest {
         val sourceInfo = AutomationSourceInfo(
             remoteDataInfo = null,

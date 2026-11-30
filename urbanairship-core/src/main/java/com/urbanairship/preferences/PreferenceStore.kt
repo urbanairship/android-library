@@ -6,6 +6,7 @@ import androidx.annotation.RestrictTo
 import androidx.annotation.VisibleForTesting
 import com.urbanairship.AirshipConfigOptions
 import com.urbanairship.UALog
+import kotlinx.coroutines.CoroutineDispatcher
 
 /**
  * Container for Airship preference accessors.
@@ -152,10 +153,18 @@ public class PreferenceStore @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) public 
             )
         }
 
-        /** Builds an in-memory store for tests. @hide */
+        /**
+         * Builds an in-memory store for tests.
+         *
+         * @param context the context.
+         * @param dispatcher the dispatcher its database queries run on; pass the test dispatcher so
+         * `advanceUntilIdle()` also waits for async key writes.
+         * @return the store.
+         * @hide
+         */
         @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
         @VisibleForTesting
-        public fun inMemoryStore(context: Context): PreferenceStore =
-            PreferenceStore(PreferenceDatabase.createInMemoryDatabase(context))
+        public fun inMemoryStore(context: Context, dispatcher: CoroutineDispatcher? = null): PreferenceStore =
+            PreferenceStore(PreferenceDatabase.createInMemoryDatabase(context, dispatcher))
     }
 }

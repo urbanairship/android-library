@@ -2,6 +2,7 @@
 package com.urbanairship.android.layout.view
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.os.Looper
 import android.view.View
 import androidx.test.core.app.ApplicationProvider
@@ -52,6 +53,31 @@ public class ScoreViewTest {
         val items = scoreRow(start = 0, end = 4).children()
 
         assertEquals(rowWidth - items.last().right, items.first().left)
+    }
+
+    @Test
+    public fun testTheRowRunsRightToLeftInRtl() {
+        context.applicationInfo.flags =
+            context.applicationInfo.flags or ApplicationInfo.FLAG_SUPPORTS_RTL
+        val items = scoreRow(start = 0, end = 4, rtl = true).children()
+
+        assertEquals(rowWidth - items.first().right, items.last().left)
+        items.zipWithNext().forEach { (before, after) ->
+            assertEquals(spacing, before.left - after.right)
+        }
+    }
+
+    @Test
+    public fun testWrappedItemsMirrorInRtl() {
+        context.applicationInfo.flags =
+            context.applicationInfo.flags or ApplicationInfo.FLAG_SUPPORTS_RTL
+        val ltr = wrappedScore(selectedFontSize = 14).children()
+        val rtl = wrappedScore(selectedFontSize = 14, rtl = true).children()
+
+        ltr.zip(rtl).forEach { (l, r) ->
+            assertEquals(rowWidth - l.right, r.left)
+            assertEquals(l.top, r.top)
+        }
     }
 
     @Test
@@ -112,13 +138,15 @@ public class ScoreViewTest {
     /** The items of a wrapping score, which size themselves rather than sharing out a row. */
     private fun wrappedScore(
         selectedFontSize: Int,
-        unselectedFontSize: Int = selectedFontSize
+        unselectedFontSize: Int = selectedFontSize,
+        rtl: Boolean = false
     ): WrappingViewGroup =
-        wrappedScoreView(selectedFontSize, unselectedFontSize).getChildAt(0) as WrappingViewGroup
+        wrappedScoreView(selectedFontSize, unselectedFontSize, rtl).getChildAt(0) as WrappingViewGroup
 
     private fun wrappedScoreView(
         selectedFontSize: Int,
-        unselectedFontSize: Int = selectedFontSize
+        unselectedFontSize: Int = selectedFontSize,
+        rtl: Boolean = false
     ): ScoreView {
         val style = ScoreStyle.WrappingNumberRange.fromJson(
             jsonMapOf(
@@ -136,6 +164,7 @@ public class ScoreViewTest {
         every { model.viewInfo.style } returns style
 
         val view = ScoreView(context, model)
+        if (rtl) view.layoutDirection = View.LAYOUT_DIRECTION_RTL
         shadowOf(Looper.getMainLooper()).idle()
         view.measure(
             View.MeasureSpec.makeMeasureSpec(rowWidth, View.MeasureSpec.EXACTLY),
@@ -152,7 +181,8 @@ public class ScoreViewTest {
         start: Int,
         end: Int,
         rowHeight: Int? = this.rowHeight,
-        fontSize: Int = 14
+        fontSize: Int = 14,
+        rtl: Boolean = false
     ): ScoreView {
         val style = ScoreStyle.NumberRange.fromJson(
             jsonMapOf(
@@ -169,6 +199,7 @@ public class ScoreViewTest {
         every { model.viewInfo.style } returns style
 
         val view = ScoreView(context, model)
+        if (rtl) view.layoutDirection = View.LAYOUT_DIRECTION_RTL
         shadowOf(Looper.getMainLooper()).idle()
         view.measure(
             View.MeasureSpec.makeMeasureSpec(rowWidth, View.MeasureSpec.EXACTLY),

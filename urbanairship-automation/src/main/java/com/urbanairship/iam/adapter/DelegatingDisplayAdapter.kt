@@ -40,8 +40,8 @@ internal class DelegatingDisplayAdapter(
         val needsNetwork = message.getUrlInfos().any {
             when(it.type) {
                 UrlInfo.UrlType.WEB_PAGE -> it.requiresNetwork
-                UrlInfo.UrlType.IMAGE -> it.requiresNetwork && !assets.isCached(it.url)
-                UrlInfo.UrlType.VIDEO -> it.requiresNetwork
+                UrlInfo.UrlType.IMAGE,
+                UrlInfo.UrlType.VIDEO -> it.requiresNetwork && !(it.prefetch && assets.isCached(it.url))
             }
         }
 

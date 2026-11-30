@@ -9,6 +9,7 @@ import com.urbanairship.iam.adapter.DisplayAdapterFactory
 import com.urbanairship.iam.analytics.InAppMessageAnalyticsFactory
 import com.urbanairship.android.layout.assets.AirshipCachedAssets
 import com.urbanairship.android.layout.assets.AssetCacheManager
+import com.urbanairship.iam.content.AirshipLayout
 import com.urbanairship.iam.content.Banner
 import com.urbanairship.iam.content.InAppMessageDisplayContent
 import com.urbanairship.iam.coordinator.DisplayCoordinator
@@ -103,6 +104,100 @@ public class InAppMessageAutomationPreparerTest {
     }
 
     @Test
+    public fun testPrepareCachesSceneVideoNotEmbeds(): TestResult = runTest {
+        val layout = AirshipLayout.fromJson(JsonValue.parseString("""{ "layout": $SCENE_MEDIA_LAYOUT }"""))
+        val sceneMessage = InAppMessage(
+            name = "scene",
+            displayContent = InAppMessageDisplayContent.AirshipLayoutContent(layout)
+        )
+
+        val cachedAsset: AirshipCachedAssets = mockk()
+        var cachedUrls: List<String>? = null
+        coEvery { assetsManager.cacheAsset(any(), any()) } answers {
+            cachedUrls = secondArg()
+            Result.success(cachedAsset)
+        }
+        every { coordinatorManager.displayCoordinator(any()) } returns mockk()
+        every { adapterFactory.makeAdapter(any(), any(), any(), any()) } returns Result.success(mockk())
+
+        preparer.prepare(sceneMessage, preparedScheduleInfo).getOrThrow()
+
+        assertEquals(
+            setOf("https://example.com/video.mp4", "https://example.com/image.png"),
+            cachedUrls?.toSet()
+        )
+    }
+
+    @Test
+    public fun testPrepareSkipsMediaNotPrefetched(): TestResult = runTest {
+        fun media(type: String, url: String, flag: String = "") = """
+            {
+              "size": { "width": "100%", "height": "auto" },
+              "view": { "type": "media", "media_type": "$type", "media_fit": "center_inside", "url": "$url"$flag }
+            }
+        """
+        val layout = AirshipLayout.fromJson(JsonValue.parseString("""
+            { "layout": {
+              "version": 1,
+              "presentation": {
+                "type": "modal",
+                "default_placement": { "size": { "width": "100%", "height": "100%" } }
+              },
+              "view": {
+                "type": "linear_layout",
+                "direction": "vertical",
+                "items": [
+                  ${media("video", "https://example.com/default.mp4")},
+                  ${media("image", "https://example.com/opted-out.png", ", \"prefetch\": false")},
+                  ${media("image", "https://example.com/default.png")}
+                ]
+              }
+            } }
+        """))
+        val sceneMessage = InAppMessage(
+            name = "scene",
+            displayContent = InAppMessageDisplayContent.AirshipLayoutContent(layout)
+        )
+
+        var cachedUrls: List<String>? = null
+        coEvery { assetsManager.cacheAsset(any(), any()) } answers {
+            cachedUrls = secondArg()
+            Result.success(mockk())
+        }
+        every { coordinatorManager.displayCoordinator(any()) } returns mockk()
+        every { adapterFactory.makeAdapter(any(), any(), any(), any()) } returns Result.success(mockk())
+
+        preparer.prepare(sceneMessage, preparedScheduleInfo).getOrThrow()
+
+        assertEquals(listOf("https://example.com/default.png"), cachedUrls)
+    }
+
+    @Test
+    public fun testPrepareStreamsVideoWhenCachingItFails(): TestResult = runTest {
+        val layout = AirshipLayout.fromJson(JsonValue.parseString("""{ "layout": $SCENE_MEDIA_LAYOUT }"""))
+        val sceneMessage = InAppMessage(
+            name = "scene",
+            displayContent = InAppMessageDisplayContent.AirshipLayoutContent(layout)
+        )
+
+        val cachedAsset: AirshipCachedAssets = mockk()
+        val requests = mutableListOf<List<String>>()
+        coEvery { assetsManager.cacheAsset(any(), any()) } answers {
+            requests.add(secondArg())
+            if (requests.size == 1) throw IllegalStateException("Failed to download asset")
+            Result.success(cachedAsset)
+        }
+        every { coordinatorManager.displayCoordinator(any()) } returns mockk()
+        every { adapterFactory.makeAdapter(any(), any(), any(), any()) } returns Result.success(mockk())
+
+        preparer.prepare(sceneMessage, preparedScheduleInfo).getOrThrow()
+
+        // The message still prepares with its images, without the video that failed
+        assertEquals(2, requests.size)
+        assertEquals(listOf("https://example.com/image.png"), requests[1])
+    }
+
+    @Test
     public fun testPrepareFailedAdapter(): TestResult = runTest {
         val asset: AirshipCachedAssets = mockk()
         coEvery { assetsManager.cacheAsset(any(), any()) } returns Result.success(asset)
@@ -190,5 +285,53 @@ public class InAppMessageAutomationPreparerTest {
 
         preparer.cancelled(scheduleID)
         coVerify { assetsManager.clearCache(eq(scheduleID)) }
+    }
+
+    private companion object {
+        private const val SCENE_MEDIA_LAYOUT = """
+            {
+              "version": 1,
+              "presentation": {
+                "type": "modal",
+                "default_placement": {
+                  "size": { "width": "100%", "height": "100%" }
+                }
+              },
+              "view": {
+                "type": "linear_layout",
+                "direction": "vertical",
+                "items": [
+                  {
+                    "size": { "width": "100%", "height": "auto" },
+                    "view": {
+                      "type": "media",
+                      "media_type": "video",
+                      "media_fit": "center_inside",
+                      "url": "https://example.com/video.mp4",
+                      "prefetch": true
+                    }
+                  },
+                  {
+                    "size": { "width": "100%", "height": "auto" },
+                    "view": {
+                      "type": "media",
+                      "media_type": "youtube",
+                      "media_fit": "center_inside",
+                      "url": "https://www.youtube.com/embed/abc"
+                    }
+                  },
+                  {
+                    "size": { "width": "100%", "height": "auto" },
+                    "view": {
+                      "type": "media",
+                      "media_type": "image",
+                      "media_fit": "center_inside",
+                      "url": "https://example.com/image.png"
+                    }
+                  }
+                ]
+              }
+            }
+        """
     }
 }
