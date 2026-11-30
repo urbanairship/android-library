@@ -142,14 +142,14 @@ internal sealed class ContactOperation(
         val address: String,
         val options: OpenChannelRegistrationOptions
     ) : ContactOperation(
-            Type.REGISTER_EMAIL,
+            Type.REGISTER_OPEN_CHANNEL,
             jsonMapOf(
                     ADDRESS_KEY to address,
                     OPTIONS_KEY to options
             ).toJsonValue()
     ) {
         constructor(json: JsonMap) : this(
-                json.requireField(MSISDN_KEY),
+                json.requireField(ADDRESS_KEY),
                 OpenChannelRegistrationOptions.fromJson(json.requireField(OPTIONS_KEY))
         )
     }
@@ -163,7 +163,7 @@ internal sealed class ContactOperation(
         fun fromJson(json: JsonValue): ContactOperation {
             val map = json.requireMap()
             val type = try {
-                Type.valueOf(map.requireField("type"))
+                Type.valueOf(map.requireField(TYPE_KEY))
             } catch (exception: Exception) {
                 throw JsonException("Unknown type! $map", exception)
             }
