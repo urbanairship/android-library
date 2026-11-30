@@ -52,6 +52,7 @@ import com.urbanairship.android.layout.info.StackImageButtonInfo
 import com.urbanairship.android.layout.info.StackImageViewInfo
 import com.urbanairship.android.layout.info.StateControllerInfo
 import com.urbanairship.android.layout.info.StoryIndicatorInfo
+import com.urbanairship.android.layout.info.DropdownInputInfo
 import com.urbanairship.android.layout.info.TextInputInfo
 import com.urbanairship.android.layout.info.ToggleInfo
 import com.urbanairship.android.layout.info.VideoControllerInfo
@@ -92,6 +93,7 @@ import com.urbanairship.android.layout.model.StackImageButtonModel
 import com.urbanairship.android.layout.model.StackImageViewModel
 import com.urbanairship.android.layout.model.StateController
 import com.urbanairship.android.layout.model.StoryIndicatorModel
+import com.urbanairship.android.layout.model.DropdownInputModel
 import com.urbanairship.android.layout.model.TextInputModel
 import com.urbanairship.android.layout.model.ToggleModel
 import com.urbanairship.android.layout.model.VerticalScrollLayoutModel
@@ -925,6 +927,13 @@ internal class ThomasModelFactory : ModelFactory {
             viewInfo = info,
             formState = environment.layoutState.thomasForm
                 ?: throw ModelFactoryException("Required form state was null for TextInputModel!"),
+            environment = environment,
+            properties = properties
+        )
+        is DropdownInputInfo -> DropdownInputModel(
+            viewInfo = info,
+            formState = environment.layoutState.thomasForm
+                ?: throw ModelFactoryException("Required form state was null for DropdownInputModel!"),
             environment = environment,
             properties = properties
         )

@@ -19,6 +19,7 @@ import com.urbanairship.android.layout.property.GestureLocation
 import com.urbanairship.android.layout.property.Outcome
 import com.urbanairship.android.layout.property.PagerGesture
 import com.urbanairship.json.JsonValue
+import com.urbanairship.json.jsonMapOf
 import com.urbanairship.android.layout.util.PagerScrollEvent
 import com.urbanairship.android.layout.util.pagerGestures
 import com.urbanairship.android.layout.util.pagerScrolls
@@ -29,6 +30,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
+import io.mockk.slot
 import io.mockk.spyk
 import io.mockk.unmockkStatic
 import io.mockk.verify
@@ -537,6 +539,79 @@ public class PagerModelTest {
         pagerState.update { it.copy(isScrollDisabled = false) }
         assertTrue(pagerModel.handlesDirectionalKeys)
     }
+
+    @Test
+    public fun testEveryPagesActionsAreHandedToThePagerOnce(): TestResult = runTest {
+        val next = accessibilityAction("Next page", "next_action")
+        val close = accessibilityAction("Close message", "close_action")
+        val model = pagerModelWithAccessibilityActions(listOf(next), listOf(close))
+        val actionsByPage = slot<Map<AnyModel, List<AccessibilityAction>>>()
+        every { mockView.setPageAccessibilityActions(capture(actionsByPage), any()) } returns Unit
+
+        model.onViewAttached(mockView)
+        advanceUntilIdle()
+        pagerState.update { it.copy(progress = 50) }
+        layoutEventsFlow.emit(LayoutEvent.Pager.Next(PagerNextFallback.NONE, pagerState))
+        advanceUntilIdle()
+
+        verify(exactly = 1) { mockView.setPageAccessibilityActions(any(), any()) }
+        assertEquals(listOf(listOf(next), listOf(close)), model.pages.map { actionsByPage.captured[it] })
+    }
+
+    @Test
+    public fun testRunningAPageAccessibilityActionRunsItsOutcomes(): TestResult = runTest {
+        val next = accessibilityAction("Next page", "next_action")
+        val model = pagerModelWithAccessibilityActions(listOf(next), emptyList())
+        val onActionPerformed = slot<(AccessibilityAction) -> Unit>()
+        every { mockView.setPageAccessibilityActions(any(), capture(onActionPerformed)) } returns Unit
+
+        model.onViewAttached(mockView)
+        advanceUntilIdle()
+        onActionPerformed.captured(next)
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) {
+            mockActionsRunner.run(mapOf("next_action" to JsonValue.wrap("value")), any())
+        }
+    }
+
+    @Test
+    public fun testAnActionFromAPageNotShowingIsIgnored(): TestResult = runTest {
+        val close = accessibilityAction("Close message", "close_action")
+        val model = pagerModelWithAccessibilityActions(emptyList(), listOf(close))
+        val onActionPerformed = slot<(AccessibilityAction) -> Unit>()
+        every { mockView.setPageAccessibilityActions(any(), capture(onActionPerformed)) } returns Unit
+
+        model.onViewAttached(mockView)
+        advanceUntilIdle()
+        onActionPerformed.captured(close)
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) {
+            mockActionsRunner.run(mapOf("close_action" to JsonValue.wrap("value")), any())
+        }
+    }
+
+    private fun pagerModelWithAccessibilityActions(
+        vararg pageActions: List<AccessibilityAction>
+    ): PagerModel = PagerModel(
+        availablePages = pageActions.mapIndexed { index, actions ->
+            PagerModel.Item(mockk(relaxed = true), "page-$index", EMPTY_AUTOMATED_ACTIONS, actions, emptyList(), null)
+        },
+        viewInfo = mockViewInfo,
+        pagerState = pagerState,
+        environment = mockEnv,
+        properties = ModelProperties(pagerPageId = null)
+    ).apply {
+        listener = mockViewListener
+    }
+
+    private fun accessibilityAction(label: String, actionName: String) = AccessibilityAction(
+        jsonMapOf(
+            "localized_content_description" to jsonMapOf("fallback" to label),
+            "actions" to jsonMapOf(actionName to "value")
+        )
+    )
 
     @Test
     public fun testPageViewIds() {

@@ -34,6 +34,7 @@ import com.urbanairship.android.layout.property.SafeAreaInsets
 import com.urbanairship.android.layout.util.ConstraintSetBuilder
 import com.urbanairship.android.layout.util.LayoutUtils
 import com.urbanairship.android.layout.util.ResourceUtils
+import com.urbanairship.android.layout.util.isLayoutRtl
 import com.urbanairship.android.layout.property.Size
 import com.urbanairship.android.layout.widget.AutoSizeProvider
 import com.urbanairship.android.layout.widget.BackgroundsPainter
@@ -62,6 +63,8 @@ internal class ContainerLayoutView(
     private val frameSafeAreaModes = SparseArray<SafeAreaInsets.Edges>()
     // Frames whose margin carries an inset, so insets that later arrive empty take it back off.
     private val framesInsetMargined = SparseBooleanArray()
+    // The direction the frames' margins were last built for, once insets have been dispatched.
+    private var marginsBuiltRtl: Boolean? = null
     private val constraintBuilder = ConstraintSetBuilder.newBuilder(context)
     private val frameMargins = SparseArray<Margin>()
     // frameId -> aspectRatio for height-auto items with a declared width. A percent width is solved
@@ -686,7 +689,15 @@ internal class ContainerLayoutView(
         // Consumed insets still reach the items as zero, clearing margins and nested containers.
         val received = if (applied.isConsumed) Insets.NONE else applied.safeAreaInsets()
         applyInsetsToFrames(if (applied.isConsumed) NO_INSETS else applied, received)
+        marginsBuiltRtl = isLayoutRtl
         return insets
+    }
+
+    override fun onRtlPropertiesChanged(layoutDirection: Int) {
+        super.onRtlPropertiesChanged(layoutDirection)
+        // A direction change alone redispatches no insets, so the margins would stay on the old side.
+        val builtRtl = marginsBuiltRtl ?: return
+        if (builtRtl != (layoutDirection == LAYOUT_DIRECTION_RTL)) ViewCompat.requestApplyInsets(this)
     }
 
     /**
@@ -710,13 +721,7 @@ internal class ContainerLayoutView(
 
             val respected = modes.respectedOf(received, isRtl)
             if (respected != Insets.NONE || framesInsetMargined[child.id]) {
-                // The margin's start and end take the physical insets' sides in the layout's direction.
-                val marginInsets = if (isRtl) {
-                    Insets.of(respected.right, respected.top, respected.left, respected.bottom)
-                } else {
-                    respected
-                }
-                constraintBuilder.margin(frameMargins[child.id], marginInsets, child.id)
+                constraintBuilder.margin(frameMargins[child.id], respected, isRtl, child.id)
                 framesInsetMargined.put(child.id, respected != Insets.NONE)
                 constraintsChanged = true
             }

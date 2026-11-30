@@ -19,7 +19,7 @@ public class Margin public constructor(
         private const val KEY_START = "start"
         private const val KEY_END = "end"
 
-        public var NONE: Margin = Margin(0, 0, 0, 0)
+        public val NONE: Margin = Margin(0, 0, 0, 0)
 
         @Throws(JsonException::class)
         public fun fromJson(json: JsonValue): Margin {
