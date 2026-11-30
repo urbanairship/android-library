@@ -121,7 +121,7 @@ private class BoxShadowSpec(
     val cornerRadii: FloatArray?
 ) {
     /** How far the mask reaches past the view on each side; a blur fades out within ~3 sigma. */
-    private val pad = ceil(spread + blur * 1.8f) + 2f
+    private val pad = (ceil(spread + blur * 1.8f) + 2f).coerceAtLeast(0f)
 
     private var mask: Bitmap? = null
     private var maskWidth = -1
@@ -133,6 +133,8 @@ private class BoxShadowSpec(
 
     fun draw(canvas: Canvas, x: Float, y: Float, width: Int, height: Int, alpha: Float) {
         if (width <= 0 || height <= 0 || alpha <= 0f) return
+        // A negative spread can shrink the shape to nothing, which CSS draws as no shadow.
+        if (width + spread * 2 <= 0f || height + spread * 2 <= 0f) return
         val mask = mask(width, height)
 
         canvas.save()
@@ -181,8 +183,10 @@ private class BoxShadowSpec(
         if (radii == null) {
             canvas.drawRect(grown, fill)
         } else {
-            // CSS grows each rounded corner by the spread and leaves square ones square.
-            val grownRadii = FloatArray(8) { if (radii[it] > 0f) radii[it] + spread else 0f }
+            // CSS grows each rounded corner by the spread, down to square, and leaves square ones square.
+            val grownRadii = FloatArray(8) {
+                if (radii[it] > 0f) (radii[it] + spread).coerceAtLeast(0f) else 0f
+            }
             canvas.drawPath(Path().apply { addRoundRect(grown, grownRadii, Path.Direction.CW) }, fill)
         }
 

@@ -48,11 +48,6 @@ internal class LabelButtonView(
 
     private val view: View = model.label.createView(context, viewEnvironment, itemProperties)
     private val clippableViewDelegate = ClippableViewDelegate()
-
-    override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {
-        BoxShadowPainter.drawBehind(canvas, child)
-        return super.drawChild(canvas, child, drawingTime)
-    }
     private val rippleAnimationDuration =
         resources.getInteger(android.R.integer.config_shortAnimTime).milliseconds
 
@@ -178,6 +173,11 @@ internal class LabelButtonView(
 
     private fun clearRipple() {
         this.isPressed = false
+    }
+
+    override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {
+        BoxShadowPainter.drawBehind(canvas, child)
+        return super.drawChild(canvas, child, drawingTime)
     }
 
     // A rounded button clips its label to its corners, as iOS does.
