@@ -1,12 +1,14 @@
 package com.urbanairship.android.layout.view
 
 import android.content.Context
+import android.view.View
 import android.widget.FrameLayout
 import androidx.core.view.isVisible
 import com.urbanairship.android.layout.model.AsyncLayoutModel
 import com.urbanairship.android.layout.model.Background
 import com.urbanairship.android.layout.model.BaseModel
 import com.urbanairship.android.layout.util.LayoutUtils
+import com.urbanairship.android.layout.widget.ShadowPassThrough
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 
@@ -14,7 +16,9 @@ import kotlinx.coroutines.flow.onEach
 internal class AsyncLayoutView(
     context: Context,
     model: AsyncLayoutModel
-) : FrameLayout(context), BaseView {
+) : FrameLayout(context), BaseView, ShadowPassThrough {
+
+    override val shadowContent: View? get() = getChildAt(0)
 
     init {
         model.listener = object : BaseModel.Listener {

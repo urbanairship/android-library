@@ -40,6 +40,7 @@ import com.urbanairship.android.layout.reporting.LayoutData
 import com.urbanairship.android.layout.reporting.ThomasFormFieldStatus
 import com.urbanairship.android.layout.util.debouncedClicks
 import com.urbanairship.android.layout.util.resolveContentDescription
+import com.urbanairship.android.layout.widget.BoxShadowPainter
 import com.urbanairship.android.layout.widget.CheckableView
 import com.urbanairship.android.layout.widget.TappableView
 import com.urbanairship.json.JsonSerializable
@@ -150,7 +151,7 @@ internal abstract class BaseModel<T : AndroidView, I : View, L : BaseModel.Liste
         val view = onCreateView(conditionsContext, viewEnvironment, itemProperties)
         onViewCreated(view)
 
-        updateBackground()
+        updateBackground(view)
 
         view.addOnAttachStateChangeListener(object : OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: AndroidView) {
@@ -226,8 +227,10 @@ internal abstract class BaseModel<T : AndroidView, I : View, L : BaseModel.Liste
                 val conditionsChanged = takeEnvironmentConditions(it)
                 // Before the background, which a view's own base layer sits under.
                 if (conditionsChanged) (view as? EnvironmentConditionsSensitive)?.onEnvironmentConditionsChanged()
-                updateBackground(it, force = conditionsChanged)
+                updateBackground(view, it, force = conditionsChanged)
+                val wasVisible = view.visibility
                 updateVisibility(it)
+                if (view.visibility != wasVisible) BoxShadowPainter.invalidateHost(view)
                 listener?.onStateUpdated(it)
             }
         }
@@ -357,10 +360,10 @@ internal abstract class BaseModel<T : AndroidView, I : View, L : BaseModel.Liste
     }
 
     /**
-     * Resolves the background and border for [state], and hands them to the view when they differ
-     * from those it has, or when [force] says a color it resolved may now resolve differently.
+     * Resolves the background, border and shadow for [state], and hands them to [view] when they
+     * differ from those it has, or when [force] says a color it resolved may now resolve differently.
      */
-    private fun updateBackground(state: ThomasState? = null, force: Boolean = false) {
+    private fun updateBackground(view: AndroidView, state: ThomasState? = null, force: Boolean = false) {
         val background = if (state != null) {
             Background(
                 color = state.resolveOptional(
@@ -369,14 +372,25 @@ internal abstract class BaseModel<T : AndroidView, I : View, L : BaseModel.Liste
                 ), border = state.resolveOptional(
                     overrides = viewInfo.commonViewOverrides?.border,
                     default = viewInfo.border
-                )
+                ), shadow = state.resolveOptional(
+                    overrides = viewInfo.commonViewOverrides?.shadow,
+                    default = viewInfo.shadow
+                )?.boxShadow
             )
         } else {
-            Background(color = viewInfo.backgroundColor, border = viewInfo.border)
+            Background(
+                color = viewInfo.backgroundColor,
+                border = viewInfo.border,
+                shadow = viewInfo.shadow?.boxShadow
+            )
         }
 
         if (force || background != this.background) {
-            listener?.setBackground(this.background, background)
+            val old = this.background
+            listener?.setBackground(old, background)
+            if (background.shadow != null || old?.shadow != null) {
+                BoxShadowPainter.apply(view, background.shadow, background.border)
+            }
             this.background = background
         }
     }

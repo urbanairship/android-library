@@ -30,6 +30,7 @@ import com.urbanairship.android.layout.util.ConstraintSetBuilder
 import com.urbanairship.android.layout.util.LayoutUtils
 import com.urbanairship.android.layout.util.ResourceUtils
 import com.urbanairship.android.layout.property.Size
+import com.urbanairship.android.layout.widget.BoxShadowPainter
 import com.urbanairship.android.layout.widget.AutoSizeProvider
 import com.urbanairship.android.layout.widget.BackgroundsPainter
 import com.urbanairship.android.layout.widget.backgroundsBoxHeight
@@ -42,6 +43,7 @@ import com.urbanairship.android.layout.widget.borrowedPercentBase
 import com.urbanairship.android.layout.widget.establishesLength
 import com.urbanairship.android.layout.widget.statesLength
 import com.urbanairship.android.layout.widget.ItemWrapper
+import com.urbanairship.android.layout.widget.ShadowPassThrough
 import com.urbanairship.android.layout.widget.LengthBasisProvider
 import com.urbanairship.android.layout.widget.ShrinkableView
 import androidx.core.view.OnApplyWindowInsetsListener as OnApplyWindowInsetsListenerCompat
@@ -150,6 +152,7 @@ internal class ContainerLayoutView(
     }
 
     override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {
+        BoxShadowPainter.drawBehind(canvas, child)
         val result = super.drawChild(canvas, child, drawingTime)
         // Anything stacked above a layer drawn as a real view has to blend against that view's
         // live pixels, so it goes down here rather than before the children.
@@ -702,7 +705,9 @@ internal class ContainerLayoutView(
     }
 
     /** The frame carrying one item's declared size. See [ItemWrapper]. */
-    private class ItemFrame(context: Context) : FrameLayout(context), ItemWrapper
+    private class ItemFrame(context: Context) : FrameLayout(context), ItemWrapper, ShadowPassThrough {
+        override val shadowContent: View? get() = getChildAt(0)
+    }
 
     private companion object {
         /** `SparseArray` default for "the percent solve didn't run for this frame". */
