@@ -5,6 +5,7 @@ import android.content.Context
 import android.util.AttributeSet
 import android.view.View
 import android.view.ViewGroup
+import com.urbanairship.android.layout.util.isLayoutRtl
 
 public class WrappingViewGroup @JvmOverloads constructor(
     context: Context,
@@ -102,6 +103,7 @@ public class WrappingViewGroup @JvmOverloads constructor(
         val totalSpacing = itemSpacing * (lineItems.size - 1)
         val totalLineWidth = lineItems.sumOf { it.measuredWidth } + totalSpacing
         var x = (parentWidth - totalLineWidth) / 2 // Center align the line horizontally
+        val isRtl = isLayoutRtl
 
         for (item in lineItems) {
             val left = x
@@ -109,7 +111,11 @@ public class WrappingViewGroup @JvmOverloads constructor(
             val right = left + item.measuredWidth
             val bottom = top + item.measuredHeight
 
-            item.layout(left, top, right, bottom)
+            if (isRtl) {
+                item.layout(parentWidth - right, top, parentWidth - left, bottom)
+            } else {
+                item.layout(left, top, right, bottom)
+            }
             x += item.measuredWidth + itemSpacing
         }
     }

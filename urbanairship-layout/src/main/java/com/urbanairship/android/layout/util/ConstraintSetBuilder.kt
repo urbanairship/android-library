@@ -22,19 +22,13 @@ public class ConstraintSetBuilder private constructor(
 ) {
 
     public fun constrainWithinParent(viewId: Int, margin: Margin? = null): ConstraintSetBuilder {
-        if (margin == null) {
-            constraints.addToHorizontalChain(
-                viewId, ConstraintSet.PARENT_ID, ConstraintSet.PARENT_ID
-            )
-            constraints.addToVerticalChain(viewId, ConstraintSet.PARENT_ID, ConstraintSet.PARENT_ID)
-        } else {
-            addToHorizontalChain(
-                viewId, ConstraintSet.PARENT_ID, ConstraintSet.PARENT_ID, margin.start, margin.end
-            )
-            addToVerticalChain(
-                viewId, ConstraintSet.PARENT_ID, ConstraintSet.PARENT_ID, margin.top, margin.bottom
-            )
-        }
+        val margin = margin ?: Margin.NONE
+        addToHorizontalChain(
+            viewId, ConstraintSet.PARENT_ID, ConstraintSet.PARENT_ID, margin.start, margin.end
+        )
+        addToVerticalChain(
+            viewId, ConstraintSet.PARENT_ID, ConstraintSet.PARENT_ID, margin.top, margin.bottom
+        )
         return this
     }
 
@@ -73,34 +67,37 @@ public class ConstraintSetBuilder private constructor(
     }
 
     /**
-     * Adds a view to a horizontal chain.
+     * Adds a view to a horizontal chain by its start and end edges, so the chain mirrors in RTL.
      *
      * @param viewId view to add
-     * @param leftId view in chain to the left
-     * @param rightId view in chain to the right
+     * @param startId view before it in the chain, or [ConstraintSet.PARENT_ID]
+     * @param endId view after it in the chain, or [ConstraintSet.PARENT_ID]
+     * @param startMargin start margin in dp
+     * @param endMargin end margin in dp
+     * @return this builder.
      */
     public fun addToHorizontalChain(
-        viewId: Int, leftId: Int, rightId: Int, leftMargin: Int, rightMargin: Int
+        viewId: Int, startId: Int, endId: Int, startMargin: Int, endMargin: Int
     ): ConstraintSetBuilder {
         constraints.connect(
             viewId,
-            ConstraintSet.LEFT,
-            leftId,
-            if (leftId == ConstraintSet.PARENT_ID) ConstraintSet.LEFT else ConstraintSet.RIGHT,
-            ResourceUtils.dpToPx(context, leftMargin).toInt()
+            ConstraintSet.START,
+            startId,
+            if (startId == ConstraintSet.PARENT_ID) ConstraintSet.START else ConstraintSet.END,
+            ResourceUtils.dpToPx(context, startMargin).toInt()
         )
         constraints.connect(
             viewId,
-            ConstraintSet.RIGHT,
-            rightId,
-            if (rightId == ConstraintSet.PARENT_ID) ConstraintSet.RIGHT else ConstraintSet.LEFT,
-            ResourceUtils.dpToPx(context, rightMargin).toInt()
+            ConstraintSet.END,
+            endId,
+            if (endId == ConstraintSet.PARENT_ID) ConstraintSet.END else ConstraintSet.START,
+            ResourceUtils.dpToPx(context, endMargin).toInt()
         )
-        if (leftId != ConstraintSet.PARENT_ID) {
-            constraints.connect(leftId, ConstraintSet.RIGHT, viewId, ConstraintSet.LEFT, 0)
+        if (startId != ConstraintSet.PARENT_ID) {
+            constraints.connect(startId, ConstraintSet.END, viewId, ConstraintSet.START, 0)
         }
-        if (rightId != ConstraintSet.PARENT_ID) {
-            constraints.connect(rightId, ConstraintSet.LEFT, viewId, ConstraintSet.RIGHT, 0)
+        if (endId != ConstraintSet.PARENT_ID) {
+            constraints.connect(endId, ConstraintSet.START, viewId, ConstraintSet.END, 0)
         }
         return this
     }
@@ -524,11 +521,28 @@ public class ConstraintSetBuilder private constructor(
         return this
     }
 
-    public fun margin(margin: Margin?, insets: Insets, @IdRes viewId: Int): ConstraintSetBuilder {
-        var margin = margin
-        if (margin == null) {
-            margin = Margin(0, 0, 0, 0)
-        }
+    /**
+     * Sets the view's margins to [margin] plus the window [insets].
+     *
+     * [insets] are physical (left/right) while [margin] is relative (start/end), so the side
+     * insets swap under RTL: a 48px left inset lands on the end margin.
+     *
+     * @param margin the declared margin in dp, or null for none.
+     * @param insets the window insets in px.
+     * @param isRtl whether the view is laid out right to left.
+     * @param viewId the view to set the margins on.
+     * @return this builder.
+     */
+    public fun margin(
+        margin: Margin?,
+        insets: Insets,
+        isRtl: Boolean,
+        @IdRes viewId: Int
+    ): ConstraintSetBuilder {
+        val margin = margin ?: Margin.NONE
+        val startInset = if (isRtl) insets.right else insets.left
+        val endInset = if (isRtl) insets.left else insets.right
+
         constraints.setMargin(
             viewId,
             ConstraintSet.TOP,
@@ -539,15 +553,16 @@ public class ConstraintSetBuilder private constructor(
             ConstraintSet.BOTTOM,
             ResourceUtils.dpToPx(context, margin.bottom).toInt() + insets.bottom
         )
+        // ConstraintSet always writes start/end margins, which then override any LEFT/RIGHT ones.
         constraints.setMargin(
             viewId,
             ConstraintSet.START,
-            ResourceUtils.dpToPx(context, margin.start).toInt() + insets.left
+            ResourceUtils.dpToPx(context, margin.start).toInt() + startInset
         )
         constraints.setMargin(
             viewId,
             ConstraintSet.END,
-            ResourceUtils.dpToPx(context, margin.end).toInt() + insets.right
+            ResourceUtils.dpToPx(context, margin.end).toInt() + endInset
         )
 
         return this
