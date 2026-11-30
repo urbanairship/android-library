@@ -410,6 +410,16 @@ public abstract interface class com/urbanairship/iam/InAppMessageDisplayDelegate
 	public abstract fun messageWillDisplay (Lcom/urbanairship/iam/InAppMessage;Ljava/lang/String;)V
 }
 
+public final class com/urbanairship/iam/InAppMessageDisplayedEvent {
+	public fun <init> (Ljava/lang/String;Lcom/urbanairship/iam/InAppMessage;Lcom/urbanairship/json/JsonValue;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCampaigns ()Lcom/urbanairship/json/JsonValue;
+	public final fun getMessage ()Lcom/urbanairship/iam/InAppMessage;
+	public final fun getScheduleId ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class com/urbanairship/iam/InAppMessagePreview {
 	public fun <init> (Lcom/urbanairship/json/JsonValue;)V
 	public final fun display (Landroid/content/Context;)V
@@ -420,6 +430,7 @@ public abstract interface class com/urbanairship/iam/InAppMessagingInterface {
 	public abstract synthetic fun getDisplayInterval-UwyO8pc ()J
 	public fun getDisplayIntervalSeconds ()J
 	public abstract fun getMessageContentExtender ()Lcom/urbanairship/iam/InAppMessageContentExtender;
+	public abstract fun getMessageDisplayedEvents ()Lkotlinx/coroutines/flow/Flow;
 	public abstract fun getOnCheckSuppression ()Lkotlin/jvm/functions/Function3;
 	public abstract fun notifyDisplayConditionsChanged ()V
 	public abstract fun setAdapterFactoryBlock (Lcom/urbanairship/iam/adapter/CustomDisplayAdapterType;Lkotlin/jvm/functions/Function3;)V

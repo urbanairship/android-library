@@ -9,6 +9,7 @@ import com.urbanairship.iam.adapter.CustomDisplayAdapter
 import com.urbanairship.iam.adapter.CustomDisplayAdapterType
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.flow.Flow
 
 /**
  * In-app messaging
@@ -58,6 +59,15 @@ public interface InAppMessagingInterface {
     public var onCheckSuppression: (suspend (InAppMessage, String) -> SuppressionResult)?
 
     /**
+     * Emits each time an in-app message becomes visible on screen.
+     *
+     * Emits for every message source, even when reporting is disabled on the message or analytics
+     * is disabled in the privacy manager. Only events emitted after collection starts are received,
+     * and a collector that falls behind drops the oldest events.
+     */
+    public val messageDisplayedEvents: Flow<InAppMessageDisplayedEvent>
+
+    /**
      * Sets a factory block for a custom display adapter.
      * If the factory block returns a nil adapter, the default adapter will be used.
      * @param type: The type
@@ -78,7 +88,8 @@ public interface InAppMessagingInterface {
 
 internal class InAppMessaging(
     private val executor: InAppMessageAutomationExecutor,
-    private val preparer: InAppMessageAutomationPreparer
+    private val preparer: InAppMessageAutomationPreparer,
+    override val messageDisplayedEvents: Flow<InAppMessageDisplayedEvent>
 ) : InAppMessagingInterface {
 
     override var displayInterval: Duration

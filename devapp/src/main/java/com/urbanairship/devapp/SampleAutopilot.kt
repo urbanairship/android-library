@@ -4,6 +4,7 @@ package com.urbanairship.devapp
 import android.content.Context
 import android.content.Context.MODE_PRIVATE
 import android.content.Intent
+import android.util.Log
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.NotificationManagerCompat.IMPORTANCE_HIGH
@@ -13,6 +14,7 @@ import com.urbanairship.Airship
 import com.urbanairship.AirshipConfigOptions
 import com.urbanairship.Autopilot
 import com.urbanairship.android.layout.AirshipCustomViewManager
+import com.urbanairship.automation.inAppAutomation
 import com.urbanairship.devapp.ai.DevAI
 import com.urbanairship.devapp.glance.SampleAppWidgetLiveUpdate
 import com.urbanairship.devapp.thomas.customviews.CustomAdView
@@ -23,6 +25,10 @@ import com.urbanairship.devapp.thomas.customviews.PreferenceCenterCustomView
 import com.urbanairship.devapp.thomas.customviews.SceneControllerCustomView
 import com.urbanairship.liveupdate.LiveUpdateManager
 import com.urbanairship.messagecenter.messageCenter
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /**
  * Autopilot that enables user notifications on first run.
@@ -111,6 +117,17 @@ class SampleAutopilot : Autopilot() {
         // Register the "squareview" InApp Message Content Extender
         SampleInAppMessageContentExtender.register()
 
+        CoroutineScope(Dispatchers.Default + SupervisorJob()).launch {
+            Airship.inAppAutomation.inAppMessaging.messageDisplayedEvents.collect { event ->
+                Log.i(
+                    TAG,
+                    "In-app message displayed: ${event.scheduleId} " +
+                            "Name : ${event.message.name}" +
+                            "extras: ${event.message.extras} campaigns: ${event.campaigns}"
+                )
+            }
+        }
+
         // Route AI evaluations to a sample model when a key is configured.
         DevAI.register()
     }
@@ -139,5 +156,6 @@ class SampleAutopilot : Autopilot() {
     companion object {
         private const val NO_BACKUP_PREFERENCES = "com.urbanairship.sample.no_backup"
         private const val FIRST_RUN_KEY = "first_run"
+        private const val TAG = "SampleAutopilot"
     }
 }
