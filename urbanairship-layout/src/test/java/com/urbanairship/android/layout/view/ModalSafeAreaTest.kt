@@ -208,6 +208,38 @@ public class ModalSafeAreaTest {
     }
 
     @Test
+    public fun testAShortAutoHeightCardIsCentredInTheWindowAndMovesInOnlyTheSidesItCrosses() {
+        val card = """"size": {"width": "90%", "height": "auto"}, "size_relative_to": {"type": "window"}"""
+
+        val auto = modal("""$card, "safe_area_insets": {"type": "auto"}""", itemHeight = 82)
+        assertEquals("only the left side crosses its inset", Rect(20, 359, 285, 441), bounds(auto.frameView))
+
+        val topRespected = modal("""$card, "safe_area_insets": {"type": "per_edge", "top": "respect",
+            "bottom": "cascade", "start": "cascade", "end": "cascade"}""", itemHeight = 82)
+        assertEquals("the cascaded bottom inset grows the content", Rect(15, 342, 285, 458), bounds(topRespected.frameView))
+    }
+
+    @Test
+    public fun testAMinimumThatCrossesARespectedEdgeMovesInOnlyThatSide() {
+        val topRespected = """"size_relative_to": {"type": "window"}, "safe_area_insets": {"type": "per_edge",
+            "top": "respect", "bottom": "cascade", "start": "cascade", "end": "cascade"}"""
+
+        val fixed = modal(""""size": {"width": "100%", "height": "auto", "min_height": 760}, $topRespected""")
+        assertEquals("centred at its minimum, then the top moves in", Rect(0, 50, 300, 780), bounds(fixed.frameView))
+
+        val full = modal(""""size": {"width": "100%", "height": "auto", "min_height": "100%"}, $topRespected""")
+        assertEquals(Rect(0, 50, 300, 800), bounds(full.frameView))
+    }
+
+    @Test
+    public fun testAMinimumNeverPushesTheFrameIntoARespectedInset() {
+        val modal = modal(""""size": {"width": "100%", "height": "auto", "min_height": "100%"},
+            "safe_area_insets": {"type": "all"}, "size_relative_to": {"type": "window"}""")
+
+        assertEquals(Rect(20, 50, 290, 766), bounds(modal.frameView))
+    }
+
+    @Test
     public fun testAutoOnAFullscreenModalInTheWindowHandsEveryInset() {
         val modal = modal("""$fullscreen, "safe_area_insets": {"type": "auto"}, "size_relative_to": {"type": "window"}""")
 
