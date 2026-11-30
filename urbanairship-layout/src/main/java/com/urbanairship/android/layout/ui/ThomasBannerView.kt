@@ -118,20 +118,29 @@ public class ThomasBannerView internal constructor(
      */
     private fun onEnvironmentConditionsChanged() {
         val resolved = resolvedPlacement()
-        if (resolved !== shownPlacement) {
-            bannerFrame?.let(::removeView)
-            buildFrame(resolved)
-            applySizeConstraints()
-            // The pinned edge, and so its inset padding, can move with the placement.
-            applyWindowInsets()
-            return
-        }
+        if (showPlacement(resolved)) return
         // The same placement has the same size, so only its colors can have changed.
         if (!model.selectsOnEnvironmentConditions) return
         val frame = bannerFrame ?: return
         val background = Background(resolved.backgroundColor, resolved.border)
         LayoutUtils.updateBackground(frame, background, background)
         applyShadow(frame, resolved.shadow)
+    }
+
+    /**
+     * Moves the scene into a new frame for [placement], unless it is the placement already shown.
+     *
+     * @param placement the placement the current conditions and configuration select.
+     * @return whether the frame was replaced.
+     */
+    private fun showPlacement(placement: BannerPlacement): Boolean {
+        if (placement === shownPlacement) return false
+        bannerFrame?.let(::removeView)
+        buildFrame(placement)
+        applySizeConstraints()
+        // The pinned edge, and so its inset padding, can move with the placement.
+        applyWindowInsets()
+        return true
     }
 
     /** Builds a frame sized, colored and shadowed for [placement], and moves the scene into it. */
@@ -320,7 +329,7 @@ public class ThomasBannerView internal constructor(
      * `aspect_ratio` within the window (see [ConstraintSetBuilder.aspectRatioWithinBounds]).
      *
      * Re-resolves the placement because orientation may select a different one. Called from
-     * [configureBanner] and [refitIfWindowChanged] — the latter matters when the host activity
+     * [configureBanner] and [refitToConfiguration] — the latter matters when the host activity
      * handles its own `configChanges` (no recreate), so the banner view persists and `init` never
      * re-runs; without re-applying here a portrait-fitted px box would stay stale in landscape.
      */
@@ -382,21 +391,23 @@ public class ThomasBannerView internal constructor(
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         // Below API 30 the window is only readable once laid out, after init's constraints.
-        post { refitIfWindowChanged() }
+        post { refitToConfiguration() }
     }
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration?) {
         super.onConfigurationChanged(newConfig)
         environmentFrame.onConfigurationChanged()
         requestLayout()
-        refitIfWindowChanged()
+        refitToConfiguration()
     }
 
-    /** Re-applies the size constraints if the window differs from the one they were built for. */
-    private fun refitIfWindowChanged() {
+    /**
+     * Moves the scene into the placement the configuration selects, or re-applies the size
+     * constraints if the window differs from the one they were built for.
+     */
+    private fun refitToConfiguration() {
         val placement = resolvedPlacement()
-        // A configuration change can select another placement too; the host reads its edge and transition.
-        onPlacementChanged?.invoke(placement)
+        if (showPlacement(placement)) return
         val relativeToWindow = placement.safeArea.isWindow
         val window = ResourceUtils.getWindowPixels(context, this)
         if (window.width(relativeToWindow) != lastWindowWidth || window.height(relativeToWindow) != lastWindowHeight) {
