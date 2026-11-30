@@ -54,7 +54,9 @@ internal class LayoutState(
     val parentForm: ThomasForm?,
     val pagerTracker: PagersViewTracker?,
     /** The nearest enclosing grid, the grid itself included; `$grids.current`. */
-    val grid: SharedState<GridState>? = null
+    val grid: SharedState<GridState>? = null,
+    /** The nearest enclosing `subscriptions_controller`'s state; `$subscriptions.current`. */
+    val subscriptions: SharedState<State.Subscriptions>? = null
 ) {
     val scope = CoroutineScope(AirshipDispatchers.IO + SupervisorJob())
     private var runningJobs = mutableMapOf<String, Job>()
@@ -1099,6 +1101,87 @@ internal sealed class State(val type: Type): JsonSerializable {
         }
     }
 
+    /**
+     * What a `subscriptions_controller` knows.
+     *
+     * [toJsonValue] is the saved form, and it keeps only what restoring needs: the type, to find
+     * the state again, and the identifier. A saved copy is always restored as [Loading], never as
+     * the loaded or error state it was saved in, so a restored scene reloads instead of showing
+     * stale subscriptions. What a scene reads at `$subscriptions.current` is [toSceneJson].
+     */
+    internal sealed class Subscriptions(open val identifier: String) : State(Type.SUBSCRIPTIONS) {
+        data class Loading(override val identifier: String) : Subscriptions(identifier)
+
+        data class Loaded(
+            override val identifier: String,
+            val snapshot: SubscriptionsSnapshot
+        ) : Subscriptions(identifier)
+
+        data class Error(
+            override val identifier: String,
+            val error: SubscriptionsError
+        ) : Subscriptions(identifier)
+
+        @Throws(JsonException::class)
+        override fun toJsonValue(): JsonValue = jsonMapOf(
+            TYPE to type,
+            IDENTIFIER to identifier
+        ).toJsonValue()
+
+        /**
+         * What a scene reads at `$subscriptions.current`. It has the status and what comes with
+         * it, and neither the type nor the identifier.
+         */
+        @Throws(JsonException::class)
+        fun toSceneJson(): JsonValue = when (this) {
+            is Loading -> jsonMapOf(STATUS to LOADING)
+            is Loaded -> jsonMapOf(
+                STATUS to LOADED,
+                CHANNEL to kindJson(snapshot.channel) { lists -> lists.sorted() },
+                CONTACT to kindJson(snapshot.contact) { lists ->
+                    lists.mapValues { (_, scopes) -> scopes.map { it.toString() }.sorted() }
+                }
+            )
+            is Error -> jsonMapOf(
+                STATUS to ERROR,
+                ERROR to jsonMapOf(TYPE to error.jsonValue)
+            )
+        }.toJsonValue()
+
+        /**
+         * One kind of list. `subscriptions` is there only while the kind is loaded, so a scene never
+         * reads an unknown list as unsubscribed.
+         */
+        private fun <T> kindJson(state: ListState<T>, subscriptions: (T) -> Any): JsonValue = when (state) {
+            is ListState.Loading -> jsonMapOf(STATUS to LOADING)
+            is ListState.Loaded -> jsonMapOf(
+                STATUS to LOADED,
+                SUBSCRIPTIONS to subscriptions(state.lists)
+            )
+            is ListState.Error -> jsonMapOf(
+                STATUS to ERROR,
+                ERROR to jsonMapOf(TYPE to state.error.jsonValue)
+            )
+        }.toJsonValue()
+
+        companion object {
+            private const val IDENTIFIER = "identifier"
+            private const val STATUS = "status"
+            private const val LOADING = "loading"
+            private const val LOADED = "loaded"
+            private const val ERROR = "error"
+            private const val TYPE = "type"
+            private const val CHANNEL = "channel"
+            private const val CONTACT = "contact"
+            private const val SUBSCRIPTIONS = "subscriptions"
+
+            @Throws(JsonException::class)
+            fun fromJson(json: JsonValue): Subscriptions = Subscriptions.Loading(
+                identifier = json.requireMap().requireField(IDENTIFIER)
+            )
+        }
+    }
+
     enum class Type(private val jsonValue: String): JsonSerializable {
         PAGER("pager"),
         FORM("form"),
@@ -1107,7 +1190,8 @@ internal sealed class State(val type: Type): JsonSerializable {
         SCORE("score"),
         LAYOUT("layout"),
         VIDEO("video"),
-        ASYNC_VIEW("async_view");
+        ASYNC_VIEW("async_view"),
+        SUBSCRIPTIONS("subscriptions");
 
         override fun toJsonValue(): JsonValue = JsonValue.wrap(jsonValue)
 
@@ -1137,6 +1221,7 @@ internal sealed class State(val type: Type): JsonSerializable {
                 Type.LAYOUT -> Layout.fromJson(json)
                 Type.VIDEO -> Video.fromJson(json)
                 Type.ASYNC_VIEW -> AsyncView.fromJson(json)
+                Type.SUBSCRIPTIONS -> Subscriptions.fromJson(json)
             }
         }
     }

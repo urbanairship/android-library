@@ -110,7 +110,8 @@ public class MessageDatabaseTest {
 
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val messageDb = databaseBuilder(context, MessageDatabase::class.java, TEST_DB)
-            .addMigrations(MessageDatabase.Companion.MIGRATION_2_5)
+            .addMigrations(MessageDatabase.MIGRATION_2_5)
+            .addMigrations(MessageDatabase.MIGRATION_7_8)
             .build()
 
         messageDb.openHelper.writableDatabase
