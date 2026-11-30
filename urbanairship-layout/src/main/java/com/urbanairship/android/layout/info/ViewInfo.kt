@@ -80,6 +80,7 @@ import com.urbanairship.android.layout.property.ViewType.STACK_IMAGE_BUTTON
 import com.urbanairship.android.layout.property.ViewType.STACK_IMAGE_VIEW
 import com.urbanairship.android.layout.property.ViewType.STATE_CONTROLLER
 import com.urbanairship.android.layout.property.ViewType.STORY_INDICATOR
+import com.urbanairship.android.layout.property.ViewType.DROPDOWN_INPUT
 import com.urbanairship.android.layout.property.ViewType.TEXT_INPUT
 import com.urbanairship.android.layout.property.ViewType.TOGGLE
 import com.urbanairship.android.layout.property.ViewType.UNKNOWN
@@ -144,6 +145,7 @@ public sealed class ViewInfo : View {
                 RADIO_INPUT_CONTROLLER -> RadioInputControllerInfo(json)
                 RADIO_INPUT -> RadioInputInfo(json)
                 TEXT_INPUT -> TextInputInfo(json)
+                DROPDOWN_INPUT -> DropdownInputInfo(json)
                 SCORE -> ScoreInfo(json)
                 STATE_CONTROLLER -> StateControllerInfo(json)
                 ICON_VIEW -> IconViewInfo(json)
@@ -1104,6 +1106,73 @@ internal class TextInputInfo(
         }
     }
 
+}
+
+/**
+ * A single-selection form input that lists its options in a drop down.
+ *
+ * It reports its selection the way a radio input controller does.
+ */
+internal class DropdownInputInfo(
+    json: JsonMap
+) : ViewInfo(), View by view(json), Identifiable by identifiable(json), Accessible by accessible(json),
+    Validatable by validatable(json) {
+    val placeholder: String? = json.optionalField("place_holder")
+    val textAppearance: TextInputTextAppearance =
+        TextInputTextAppearance.fromJson(json.require("text_appearance"))
+    val attributeName: AttributeName? = AttributeName.attributeNameFromJson(json)
+
+    /** Shows the options in a seeded-random order. [Option.order] still applies on top of it. */
+    val randomizeOptions: Boolean = json.optionalField("randomize_options") ?: false
+
+    /** The `reporting_value` of the option that starts selected. */
+    val defaultValue: JsonValue? = json["default_value"]?.takeUnless { it.isNull }
+
+    val options: Options = Options.fromJson(json.require("options"))
+
+    /** Where a dropdown's options come from. */
+    sealed class Options {
+        /** The options are listed inline. */
+        data class Inline(val options: List<Option>) : Options()
+
+        /** A built-in list, resolved by name (for example `us_states`). */
+        data class Preset(val name: String) : Options()
+
+        companion object {
+            @Throws(JsonException::class)
+            fun fromJson(value: JsonValue): Options {
+                if (value.isString) {
+                    return Preset(value.requireString())
+                }
+                if (value.isJsonList) {
+                    return Inline(value.requireList().map { Option(it.requireMap()) })
+                }
+
+                val json = value.requireMap()
+                return when (val type = json.optionalField<String>("type") ?: "default") {
+                    "default" -> Inline(json.requireField<JsonList>("options").map { Option(it.requireMap()) })
+                    "preset" -> Preset(json.requireField("preset"))
+                    else -> throw JsonException("Unknown dropdown options type: $type")
+                }
+            }
+        }
+    }
+
+    class Option(json: JsonMap) {
+        /** Reported when the option is picked. */
+        val reportingValue: JsonValue = json.requireField("reporting_value")
+        val label: String = json.requireField("label")
+        val ref: String? = json.optionalField("ref")
+        val refs: List<String>? = json.optionalList("refs")?.map { it.requireString() }
+        val attributeValue: AttributeValue? = json.optionalField("attribute_value")
+
+        /** Options appear in ascending order, list order among equal ones. */
+        val order: Int = json.optionalField("order") ?: 0
+
+        constructor(reportingValue: JsonValue, label: String) : this(
+            jsonMapOf("reporting_value" to reportingValue, "label" to label)
+        )
+    }
 }
 
 internal class ScoreInfo(
