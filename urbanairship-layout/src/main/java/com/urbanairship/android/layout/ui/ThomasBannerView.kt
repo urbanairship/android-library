@@ -172,13 +172,15 @@ public class ThomasBannerView internal constructor(
     private var clearedKeyboard = 0
 
     /**
-     * Re-applies the insets when the part of the IME the banner overlaps changes below API 30.
+     * Re-applies the insets when the part of the IME the banner overlaps changes after a layout.
      *
-     * There a host in `adjustPan` pans its window for the IME without dispatching insets, so
+     * A banner attached while the IME is up is padded by the whole IME until its first layout tells
+     * it how much it overlaps, and nothing else re-applies the insets then. Below API 30 a host in
+     * `adjustPan` also pans its window for the IME without dispatching insets, so
      * [dispatchApplyWindowInsets] never sees the keyboard; [ViewCompat.getRootWindowInsets] does,
      * from the root view's visible insets.
      */
-    private val legacyKeyboardListener = ViewTreeObserver.OnGlobalLayoutListener {
+    private val keyboardListener = ViewTreeObserver.OnGlobalLayoutListener {
         val placement = resolvedPlacement()
         if (!PlacementSafeArea.reachedEdges(placement.size, placement.position.asPosition()).bottom) {
             return@OnGlobalLayoutListener
@@ -273,13 +275,11 @@ public class ThomasBannerView internal constructor(
         // is pending, then request a pass for later changes (rotation, IME).
         applyWindowInsets()
         ViewCompat.requestApplyInsets(this)
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-            viewTreeObserver.addOnGlobalLayoutListener(legacyKeyboardListener)
-        }
+        viewTreeObserver.addOnGlobalLayoutListener(keyboardListener)
     }
 
     override fun onDetachedFromWindow() {
-        viewTreeObserver.removeOnGlobalLayoutListener(legacyKeyboardListener)
+        viewTreeObserver.removeOnGlobalLayoutListener(keyboardListener)
         super.onDetachedFromWindow()
     }
 

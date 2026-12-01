@@ -86,6 +86,7 @@ public class ThomasBannerSafeAreaTest {
      * whose one item respects every edge, that the host dispatches [received] to.
      *
      * The banner sits at the bottom of a host that ends [hostBottomInset] pixels above the window's bottom.
+     * Unless [dispatchAfterLayout] is false, the host dispatches [received] again once laid out.
      */
     private fun banner(
         fields: String,
@@ -94,7 +95,8 @@ public class ThomasBannerSafeAreaTest {
         vertical: String = "top",
         size: String = """{"width": "100%", "height": "auto"}""",
         rtl: Boolean = false,
-        hostBottomInset: Int = 0
+        hostBottomInset: Int = 0,
+        dispatchAfterLayout: Boolean = true
     ): ThomasBannerView {
         val scene = """
             {"version": 1,
@@ -127,8 +129,10 @@ public class ThomasBannerSafeAreaTest {
             addView(banner, FrameLayout.LayoutParams(300, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
         })
         settle()
-        ViewCompat.dispatchApplyWindowInsets(banner, received)
-        settle()
+        if (dispatchAfterLayout) {
+            ViewCompat.dispatchApplyWindowInsets(banner, received)
+            settle()
+        }
         return banner
     }
 
@@ -380,6 +384,22 @@ public class ThomasBannerSafeAreaTest {
 
             assertEquals("host ends $hostBottomInset px above the window bottom", cleared, padding(banner).bottom)
         }
+    }
+
+    @Test
+    public fun testABottomBannerAttachedOverAKeyboardClearsOnlyThePartItOverlapsOnceLaidOut() {
+        val withKeyboard = WindowInsetsCompat.Builder()
+            .setInsets(WindowInsetsCompat.Type.systemBars(), bars)
+            .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, 300))
+            .build()
+        every { ViewCompat.getRootWindowInsets(any()) } returns withKeyboard
+
+        val banner = banner(
+            """"ignore_safe_area": true""", withKeyboard, vertical = "bottom",
+            hostBottomInset = 300, dispatchAfterLayout = false
+        )
+
+        assertEquals(0, padding(banner).bottom)
     }
 
     @Test
