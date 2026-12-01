@@ -33,7 +33,10 @@ public enum class DisplayResult {
      * Distinct from [CANCEL] because nothing was displayed, so nothing was
      * spent: a caller metering displays must not count it.
      */
-    DROPPED
+    DROPPED,
+
+    /** Like [DROPPED], but resolved by a normal dismissal rather than a cancel. */
+    DROPPED_FINISHED
 }
 
 /** @hide */
@@ -144,13 +147,12 @@ public class LayoutListener (
         }
 
         val result = when {
-            !cancel -> DisplayResult.FINISHED
-            // Cancelled without ever becoming visible: the request was resolved
-            // out of its queue rather than dismissed by whoever was looking at
-            // it. Banners and embedded views are queued, so this is reachable
-            // for them; everything else is marked visible as it is displayed.
-            !wasDisplayed -> DisplayResult.DROPPED
-            else -> DisplayResult.CANCEL
+            // Never visible, so nobody saw it. Banners and embedded views are
+            // queued, so this is reachable for them; everything else is marked
+            // visible as it is displayed.
+            !wasDisplayed -> if (cancel) DisplayResult.DROPPED else DisplayResult.DROPPED_FINISHED
+            cancel -> DisplayResult.CANCEL
+            else -> DisplayResult.FINISHED
         }
         dismiss(result)
         this.onDismiss = null

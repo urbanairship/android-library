@@ -585,7 +585,7 @@ internal class AutomationEngine(
                         sharedIds = preparedInfo.ledgerSharedIds,
                         triggerId = preparedInfo.triggerId,
                         variantAudienceId = preparedInfo.variantAudienceId,
-                        result = LedgerExecutionResult.SUCCEEDED,
+                        result = LedgerExecutionResult.INTERRUPTED,
                         cancel = false,
                         since = data.scheduleStateChangeDate
                     )
