@@ -440,12 +440,7 @@ public class ConstraintSetBuilder private constructor(
 
         val height = size.height
         when (height.type) {
-            Size.DimensionType.AUTO -> {
-                constraints.constrainHeight(viewId, autoValue)
-                // Wrap-content stops at the room between the item's constraints, margins included,
-                // instead of overflowing it and centring the overflow.
-                if (autoValue == ConstraintSet.WRAP_CONTENT) constraints.constrainedHeight(viewId, true)
-            }
+            Size.DimensionType.AUTO -> constraints.constrainHeight(viewId, autoValue)
             Size.DimensionType.PERCENT -> if (height.getFloat() == 1f) {
                 // Spans the parent less its margins, which is the whole share — the same answer
                 // the branch below computes, arrived at by ConstraintLayout and so unaffected by
