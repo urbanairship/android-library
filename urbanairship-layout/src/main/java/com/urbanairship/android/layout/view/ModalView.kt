@@ -301,15 +301,14 @@ internal class ModalView(
     }
 
     /**
-     * Called by [ModalActivity] when the IME bottom inset changes.
+     * Re-clamps the modal frame's minimum height when the IME's bottom inset changes.
      *
-     * The activity already accounts for the IME by adding it to the ModalView's bottom
-     * padding, so we don't need to move the modal frame ourselves here. What we *do*
-     * need to do is prevent the frame's declared `min_height` (e.g. `100%`) from
-     * forcing the MATCH_CONSTRAINT height to overflow the shrunken inner area. We
-     * clamp `matchConstraintMinHeight` directly on the LayoutParams so the change
-     * lands in the current measure pass without relying on a ConstraintSet
-     * clone/applyTo round-trip (which wasn't reliably round-tripping the override).
+     * [applySafeArea] already adds the IME to the bottom padding; this keeps a declared
+     * `min_height` from pushing the frame past the area that padding leaves. The clamp is set on
+     * the frame's `LayoutParams` so it lands in the current measure pass, not through a
+     * `ConstraintSet`, whose `applyTo` doesn't carry the override.
+     *
+     * @param imeBottom the IME's bottom inset, in pixels.
      */
     internal fun applyKeyboardInset(imeBottom: Int) {
         if (lastAppliedImeBottom == imeBottom) return

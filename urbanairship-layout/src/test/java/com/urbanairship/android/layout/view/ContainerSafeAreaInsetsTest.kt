@@ -29,6 +29,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -386,6 +387,20 @@ public class ContainerSafeAreaInsetsTest {
         rig.dispatch(Insets.NONE)
         assertEquals(0, rig.view.getChildAt(0).top)
         assertEquals(0, rig.view.getChildAt(0).left)
+    }
+
+    @Test
+    public fun testOnlyChangedInsetsRebuildTheMargins() {
+        val rig = rig(item())
+        rig.dispatch(insets)
+
+        ViewCompat.dispatchApplyWindowInsets(rig.view, WindowInsetsCompat.Builder()
+            .setInsets(WindowInsetsCompat.Type.systemBars(), insets)
+            .build())
+        assertFalse(rig.view.isLayoutRequested)
+
+        rig.dispatch(Insets.of(20, 60, 10, 34))
+        assertEquals(60, rig.view.getChildAt(0).top)
     }
 
     @Test

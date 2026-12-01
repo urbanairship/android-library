@@ -7,7 +7,6 @@ import kotlin.math.roundToInt
 import android.content.Context
 import android.graphics.Canvas
 import android.util.SparseArray
-import android.util.SparseBooleanArray
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -61,8 +60,8 @@ internal class ContainerLayoutView(
 
     // frameId -> the item's safe area mode on each edge.
     private val frameSafeAreaModes = SparseArray<SafeAreaInsets.Edges>()
-    // Frames whose margin carries an inset, so insets that later arrive empty take it back off.
-    private val framesInsetMargined = SparseBooleanArray()
+    // frameId -> the respected insets its margin carries, so unchanged insets skip the rebuild.
+    private val frameInsetMargins = SparseArray<Insets>()
     // The direction the frames' margins were last built for, once insets have been dispatched.
     private var marginsBuiltRtl: Boolean? = null
     private val constraintBuilder = ConstraintSetBuilder.newBuilder(context)
@@ -720,9 +719,12 @@ internal class ContainerLayoutView(
             ViewCompat.dispatchApplyWindowInsets(child, handed)
 
             val respected = modes.respectedOf(received, isRtl)
-            if (respected != Insets.NONE || framesInsetMargined[child.id]) {
+            val margined = frameInsetMargins[child.id] ?: Insets.NONE
+            // A side inset moves between the start and end margins when the direction flips.
+            val sidesFlipped = respected != Insets.NONE && marginsBuiltRtl != isRtl
+            if (respected != margined || sidesFlipped) {
                 constraintBuilder.margin(frameMargins[child.id], respected, isRtl, child.id)
-                framesInsetMargined.put(child.id, respected != Insets.NONE)
+                frameInsetMargins.put(child.id, respected)
                 constraintsChanged = true
             }
         }

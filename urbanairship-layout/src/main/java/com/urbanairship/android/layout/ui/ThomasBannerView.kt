@@ -181,11 +181,12 @@ public class ThomasBannerView internal constructor(
      * from the root view's visible insets.
      */
     private val keyboardListener = ViewTreeObserver.OnGlobalLayoutListener {
+        val ime = ViewCompat.getRootWindowInsets(this)?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0
+        if (ime == 0 && clearedKeyboard == 0) return@OnGlobalLayoutListener
         val placement = resolvedPlacement()
         if (!PlacementSafeArea.reachedEdges(placement.size, placement.position.asPosition()).bottom) {
             return@OnGlobalLayoutListener
         }
-        val ime = ViewCompat.getRootWindowInsets(this)?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0
         if (keyboardOverlap(ime) != clearedKeyboard) applyWindowInsets()
     }
 
