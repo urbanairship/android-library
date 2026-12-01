@@ -106,6 +106,7 @@ public class LayoutListenerTest {
 
     @Test
     public fun testDismissed() {
+        listener.onVisibilityChanged(isVisible = true, isForegrounded = true)
         listener.onDismiss(false)
         assertEquals(displayResult, DisplayResult.FINISHED)
     }
@@ -138,11 +139,11 @@ public class LayoutListenerTest {
         assertEquals(displayResult, DisplayResult.CANCEL)
     }
 
-    /** A normal dismissal is never a drop, displayed or not. */
+    /** A normal dismissal before display is still a drop, just not a cancel. */
     @Test
-    public fun testDismissedWithoutDisplayIsNotDropped() {
+    public fun testDismissedWithoutDisplayIsDroppedFinished() {
         listener.onDismiss(false)
-        assertEquals(displayResult, DisplayResult.FINISHED)
+        assertEquals(displayResult, DisplayResult.DROPPED_FINISHED)
     }
 
     @Test

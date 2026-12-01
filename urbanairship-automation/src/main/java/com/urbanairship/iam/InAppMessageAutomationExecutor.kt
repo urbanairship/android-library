@@ -161,8 +161,10 @@ internal class InAppMessageAutomationExecutor(
                 val displayResult = data.displayAdapter.display(context, data.analytics)
                 result = when (displayResult) {
                     DisplayResult.CANCEL, DisplayResult.DROPPED -> ScheduleExecuteResult.CANCEL
-                    DisplayResult.FINISHED -> ScheduleExecuteResult.FINISHED
+                    DisplayResult.FINISHED, DisplayResult.DROPPED_FINISHED -> ScheduleExecuteResult.FINISHED
                 }
+                val wasDropped = displayResult == DisplayResult.DROPPED ||
+                        displayResult == DisplayResult.DROPPED_FINISHED
 
                 // A dropped display never appeared — the request was resolved
                 // out of its queue — so nothing that follows from having
@@ -170,7 +172,7 @@ internal class InAppMessageAutomationExecutor(
                 // pays for a message nobody saw, and the message's actions
                 // belong to a display that did not occur. A cancel, by contrast,
                 // means it was displayed and then dismissed.
-                if (displayResult == DisplayResult.DROPPED) {
+                if (wasDropped) {
                     UALog.i { "Display dropped ${preparedScheduleInfo.scheduleId}" }
                 } else {
                     ledger.recordExecution(preparedScheduleInfo, LedgerExecutionResult.SUCCEEDED)
