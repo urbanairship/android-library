@@ -85,8 +85,8 @@ public class ConstrainedViewDelegate internal constructor(
                 maxHeight += view.paddingTop + view.paddingBottom
             }
 
-            val constrainedWidth = constrainDimension(size.minWidth, size.maxWidth, widthSize, maxWidth)
-            val constrainedHeight = constrainDimension(size.minHeight, size.maxHeight, heightSize, maxHeight)
+            val constrainedWidth = constrainDimension(size.minWidth, size.maxWidth, widthMeasureSpec, maxWidth)
+            val constrainedHeight = constrainDimension(size.minHeight, size.maxHeight, heightMeasureSpec, maxHeight)
 
             widthMeasureSpec = MeasureSpec.makeMeasureSpec(constrainedWidth, MeasureSpec.EXACTLY)
             heightMeasureSpec = MeasureSpec.makeMeasureSpec(constrainedHeight, MeasureSpec.EXACTLY)
@@ -96,9 +96,11 @@ public class ConstrainedViewDelegate internal constructor(
     }
 
     private fun constrainDimension(
-        min: ConstrainedDimension?, max: ConstrainedDimension?, specSize: Int, measuredMaxSize: Int
+        min: ConstrainedDimension?, max: ConstrainedDimension?, measureSpec: Int, measuredMaxSize: Int
     ): Int {
         val view = weakView.get() ?: return measuredMaxSize
+        val specSize = MeasureSpec.getSize(measureSpec)
+        val isExact = MeasureSpec.getMode(measureSpec) == MeasureSpec.EXACTLY
 
         var constrainedDimension = measuredMaxSize
         if (min != null) {
@@ -107,8 +109,10 @@ public class ConstrainedViewDelegate internal constructor(
                 ConstrainedDimensionType.ABSOLUTE -> dpToPx(view.context, min.getInt()).toInt()
             }
 
-            if (constrainedDimension < minSize) {
-                constrainedDimension = minSize
+            // An exact size the parent already resolved wins over the minimum, or the content outgrows the view.
+            val reachableMin = if (isExact) minOf(minSize, specSize) else minSize
+            if (constrainedDimension < reachableMin) {
+                constrainedDimension = reachableMin
             }
         }
         if (max != null) {

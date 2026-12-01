@@ -240,6 +240,20 @@ public class ModalSafeAreaTest {
     }
 
     @Test
+    public fun testAMinimumLargerThanTheRoomKeepsTheContentInsideTheFrame() {
+        for (fields in listOf(
+            """"ignore_safe_area": false""",
+            """"safe_area_insets": {"type": "all"}, "size_relative_to": {"type": "window"}"""
+        )) {
+            val modal = modal(""""size": {"width": "100%", "height": "auto", "min_height": 760}, $fields""")
+            val frame = modal.frameView as ViewGroup
+
+            assertEquals(fields, Rect(20, 50, 290, 766), bounds(frame))
+            assertEquals(fields, Rect(0, 0, frame.width, frame.height), bounds(frame.getChildAt(0)))
+        }
+    }
+
+    @Test
     public fun testAutoOnAFullscreenModalInTheWindowHandsEveryInset() {
         val modal = modal("""$fullscreen, "safe_area_insets": {"type": "auto"}, "size_relative_to": {"type": "window"}""")
 
