@@ -122,6 +122,54 @@ public class LinearLayoutScrollShrinkTest {
         assertEquals(FOOTER, scroll.height)
     }
 
+    @Test
+    public fun aGridHoldingAHorizontalScrollKeepsItsHeightInABoundedColumn() {
+        val stack = build(
+            direction = "vertical",
+            items = listOf(
+                wrapped(grid(scroll("horizontal", width = "100%", height = "auto", content = fixed("$CONTENT", "$FOOTER")))),
+                fixed(width = "100%", height = "${BOUND - FOOTER / 2}")
+            )
+        )
+
+        // Measured only: laying a grid out publishes its state, which the mocked environment can't hold.
+        stack.measure(exactly(WIDTH), atMost(BOUND))
+
+        val (grid) = stackChildren(stack)
+        assertEquals(FOOTER, grid.measuredHeight)
+    }
+
+    @Test
+    public fun aButtonHoldingAHorizontalScrollKeepsItsHeightInABoundedColumn() {
+        val button = """
+            {"type": "button_layout", "identifier": "button",
+             "view": {"type": "scroll_layout", "direction": "horizontal",
+                      "view": {"type": "linear_layout", "direction": "vertical", "items": [${fixed("$CONTENT", "$FOOTER")}]}}}
+        """.trimIndent()
+        val stack = build(
+            direction = "vertical",
+            items = listOf(
+                wrapped(button),
+                fixed(width = "100%", height = "${BOUND - FOOTER / 2}")
+            )
+        )
+
+        measureAndLayout(stack, exactly(WIDTH), atMost(BOUND))
+
+        val (wrapper) = stackChildren(stack)
+        assertEquals(FOOTER, wrapper.height)
+    }
+
+    private fun grid(item: String): String = """
+        {"type": "grid_layout", "identifier": "grid",
+         "config": {"columns": {"type": "fixed", "count": 1}},
+         "items": [$item]}
+    """.trimIndent()
+
+    private fun wrapped(view: String): String = """
+        {"size": {"width": "100%", "height": "auto"}, "view": $view}
+    """.trimIndent()
+
     private fun build(direction: String, items: List<String>): LinearLayoutView {
         val json = """
             {"type": "linear_layout", "direction": "$direction", "items": [${items.joinToString()}]}
