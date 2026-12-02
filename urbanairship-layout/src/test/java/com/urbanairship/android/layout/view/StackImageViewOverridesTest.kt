@@ -46,6 +46,22 @@ public class StackImageViewOverridesTest {
     }
 
     @Test
+    public fun testALaterItemsOverrideAppliesWhenOnlyItsConditionMatches() {
+        val (view, model) = stackImage(
+            itemsOverrides = """
+                { "when_state_matches": $DARK_PREDICATE, "value": [ ${shapeItem("#0000FF")} ] },
+                { "when_state_matches": $SEPIA_PREDICATE, "value": [ ${shapeItem("#00FF00")} ] }
+            """
+        )
+
+        model.listener!!.onStateUpdated(stateWhere(THEME to "sepia"))
+        assertEquals(Color.GREEN, view.centerPixel())
+
+        model.listener!!.onStateUpdated(stateWhere(THEME to "dark"))
+        assertEquals(Color.BLUE, view.centerPixel())
+    }
+
+    @Test
     public fun testContentDescriptionFollowsTheMatchingOverride() {
         val (view, model) = stackImage()
         assertEquals("Declared", view.contentDescription)
@@ -75,6 +91,9 @@ public class StackImageViewOverridesTest {
     }
 
     private fun stackImage(
+        itemsOverrides: String = """
+            { "when_state_matches": $DARK_PREDICATE, "value": [ ${shapeItem("#0000FF")} ] }
+        """,
         contentDescription: String = """ "content_description": "Declared" """,
         contentDescriptionOverride: String = """
             "content_description": [{ "when_state_matches": $DARK_PREDICATE, "value": "Dark" }]
@@ -87,10 +106,7 @@ public class StackImageViewOverridesTest {
               $contentDescription,
               "items": [ ${shapeItem("#FF0000")} ],
               "view_overrides": {
-                "items": [{
-                  "when_state_matches": $DARK_PREDICATE,
-                  "value": [ ${shapeItem("#0000FF")} ]
-                }],
+                "items": [ $itemsOverrides ],
                 $contentDescriptionOverride
               }
             }
@@ -127,6 +143,7 @@ public class StackImageViewOverridesTest {
         private const val BOX = 100
         private const val THEME = "theme"
         private const val DARK_PREDICATE = """{ "scope": ["$THEME"], "value": { "equals": "dark" } }"""
+        private const val SEPIA_PREDICATE = """{ "scope": ["$THEME"], "value": { "equals": "sepia" } }"""
 
         private fun shapeItem(hex: String) = """
             {
