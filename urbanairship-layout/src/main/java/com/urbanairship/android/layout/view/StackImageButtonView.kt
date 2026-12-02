@@ -210,7 +210,8 @@ internal class StackImageButtonView(
         val resolvedUrl = item.resolveUrl(SelectorEnvironment.from(context))
         if (resolvedUrl == loadedImageUrl) {
             // The same image can come back with a different fit or position.
-            doOnAttach { applyFit(item) }
+            val generation = imageGeneration
+            doOnAttach { if (generation == imageGeneration) applyFit(item) }
             return
         }
         // An icon left in place would show untinted at the image's scale until the image arrives.
