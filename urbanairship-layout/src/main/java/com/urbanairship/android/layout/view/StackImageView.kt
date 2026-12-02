@@ -141,6 +141,22 @@ internal class StackImageView(
         removeView(imageView)
     }
 
+    /**
+     * Draws [main] again over a stale load's image, reloading it when it is a different image.
+     *
+     * A loader that doesn't cancel the earlier request lands the stale image on the same view.
+     *
+     * @param staleUrl the URL the stale load fetched.
+     */
+    private fun redrawOverStaleLoad(staleUrl: String) {
+        val current = main
+        if (current is StackItemInfo.ImageItem) {
+            if (current.resolveUrl(SelectorEnvironment.from(context)) == staleUrl) return
+            forgetImage()
+        }
+        renderMain(current)
+    }
+
     /** Bumped whenever the image to show changes, so a load for an earlier one can tell it's stale. */
     private var imageGeneration = 0
 
@@ -209,7 +225,7 @@ internal class StackImageView(
                     .setImageLoadedCallback { success ->
                         if (generation != imageGeneration) {
                             // Posted: Glide sets the stale drawable after this callback returns.
-                            post { renderMain(main) }
+                            post { redrawOverStaleLoad(resolvedUrl) }
                         } else if (success) {
                             isLoaded = true
                         } else {

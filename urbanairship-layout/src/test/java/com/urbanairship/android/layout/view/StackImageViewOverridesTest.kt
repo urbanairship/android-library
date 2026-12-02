@@ -91,6 +91,25 @@ public class StackImageViewOverridesTest {
         assertEquals("Dark", view.contentDescription)
     }
 
+    @Test
+    public fun testALocalizedOverrideReplacesADeclaredPlainDescription() {
+        val (view, model) = stackImage(
+            contentDescriptionOverride = """
+                "localized_content_description": [{
+                  "when_state_matches": $DARK_PREDICATE,
+                  "value": { "ref": "missing_ref", "fallback": "Dark" }
+                }]
+            """
+        )
+        assertEquals("Declared", view.contentDescription)
+
+        model.listener!!.onStateUpdated(stateWhere(THEME to "dark"))
+        assertEquals("Dark", view.contentDescription)
+
+        model.listener!!.onStateUpdated(stateWhere(THEME to "light"))
+        assertEquals("Declared", view.contentDescription)
+    }
+
     private fun stackImage(
         itemsOverrides: String = """
             { "when_state_matches": $DARK_PREDICATE, "value": [ ${shapeItem("#0000FF")} ] }
@@ -132,7 +151,12 @@ public class StackImageViewOverridesTest {
         return bitmap.getPixel(BOX / 2, BOX / 2)
     }
 
-    /** A state whose layout scope holds [entry], which is what an override matches against. */
+    /**
+     * A state whose layout scope holds [entry], which is what an override matches against.
+     *
+     * @param entry the key and value to hold.
+     * @return the state.
+     */
     private fun stateWhere(entry: Pair<String, String>): ThomasState = ThomasState(
         layout = State.Layout(identifier = "test-layout").apply {
             state = mapOf(entry.first to JsonValue.wrap(entry.second))

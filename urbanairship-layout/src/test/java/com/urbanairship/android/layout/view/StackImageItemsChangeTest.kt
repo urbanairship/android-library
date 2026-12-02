@@ -208,6 +208,48 @@ public class StackImageItemsChangeTest {
         assertEquals(Color.TRANSPARENT, view.pixel(CENTER, CORNER))
     }
 
+    @Test
+    public fun testViewShowsTheNewImageWhenAnUncancelledOldLoadLandsLast() {
+        val loader = UncancelledImageLoader()
+        every { Airship.imageLoader } returns loader
+        val (view, listener) = stackImageView(items = IMAGE, override = OTHER_IMAGE)
+
+        listener.onStateUpdated(stateWhere(ON to "yes"))
+        loader.finish(OTHER_URL)
+        loader.finish(IMAGE_URL)
+        loader.finish(OTHER_URL)
+        assertEquals(Color.GREEN, view.pixel(CENTER, CENTER))
+    }
+
+    @Test
+    public fun testButtonShowsTheNewImageWhenAnUncancelledOldLoadLandsLast() {
+        val loader = UncancelledImageLoader()
+        every { Airship.imageLoader } returns loader
+        val (view, listener) = stackImageButton(items = IMAGE, override = OTHER_IMAGE)
+
+        listener.onStateUpdated(stateWhere(ON to "yes"))
+        loader.finish(OTHER_URL)
+        loader.finish(IMAGE_URL)
+        loader.finish(OTHER_URL)
+        assertEquals(Color.GREEN, view.pixel(CENTER, CENTER))
+    }
+
+    @Test
+    public fun testAShapeAddsNoHeightToAnAutoSizedView() {
+        val imageOnly = autoHeight(stackImageView(items = IMAGE, override = null).first)
+        val shapeAndImage = autoHeight(stackImageView(items = "${rect(BLUE)}, $IMAGE", override = null).first)
+
+        assertEquals(imageOnly, shapeAndImage)
+    }
+
+    @Test
+    public fun testAShapeAddsNoHeightToAnAutoSizedButton() {
+        val imageOnly = autoHeight(stackImageButton(items = IMAGE, override = null).first)
+        val shapeAndImage = autoHeight(stackImageButton(items = "${rect(BLUE)}, $IMAGE", override = null).first)
+
+        assertEquals(imageOnly, shapeAndImage)
+    }
+
     private fun stackImageView(items: String, override: String?): Pair<View, BaseModel.Listener> {
         val info = StackImageViewInfo(JsonValue.parseString(json("stack_image_view", items, override)).requireMap())
         val model = StackImageViewModel(info, mockk(relaxed = true), ModelProperties(pagerPageId = null))
@@ -228,7 +270,14 @@ public class StackImageItemsChangeTest {
         return view to model.listener!!
     }
 
-    /** A stack whose [override] items, or with none only its description, apply when [ON] is "yes". */
+    /**
+     * A stack whose [override] items, or with none only its description, apply when [ON] is "yes".
+     *
+     * @param type the view type.
+     * @param items the declared items, as JSON.
+     * @param override the override items, as JSON, or null to override only the description.
+     * @return the view, as JSON.
+     */
     private fun json(type: String, items: String, override: String?): String {
         val key = if (override == null) "content_description" else "items"
         val value = if (override == null) "\"on\"" else "[ $override ]"
@@ -249,12 +298,31 @@ public class StackImageItemsChangeTest {
         """
     }
 
-    /** Attaches [view] at [BOX] square, which loads its image, and lays it out. */
+    /**
+     * Attaches [view] at [BOX] square, which loads its image, and lays it out.
+     *
+     * @param view the stack to attach.
+     * @return [view], laid out.
+     */
     private fun render(view: View): View {
         activity.setContentView(view, LayoutParams(BOX, BOX))
         shadowOf(Looper.getMainLooper()).idle()
         relayout(view)
         return view
+    }
+
+    /**
+     * Returns the height [view] takes when offered up to [BOX] tall at [BOX] wide.
+     *
+     * @param view the stack to measure.
+     * @return its measured height.
+     */
+    private fun autoHeight(view: View): Int {
+        view.measure(
+            View.MeasureSpec.makeMeasureSpec(BOX, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(BOX * 5, View.MeasureSpec.AT_MOST)
+        )
+        return view.measuredHeight
     }
 
     private fun relayout(view: View) {
@@ -273,7 +341,12 @@ public class StackImageItemsChangeTest {
         return bitmap.getPixel(x, y)
     }
 
-    /** A state whose layout scope holds [entry], which is what an override matches against. */
+    /**
+     * A state whose layout scope holds [entry], which is what an override matches against.
+     *
+     * @param entry the key and value to hold.
+     * @return the state.
+     */
     private fun stateWhere(entry: Pair<String, String>): ThomasState = ThomasState(
         layout = State.Layout(identifier = "test-layout").apply {
             state = mapOf(entry.first to JsonValue.wrap(entry.second))
@@ -324,6 +397,33 @@ public class StackImageItemsChangeTest {
         }
     }
 
+    /**
+     * Holds loads until [finish] and never cancels one, drawing [OTHER_URL] green and anything else red.
+     */
+    private class UncancelledImageLoader : ImageLoader {
+        private val pending = mutableListOf<Pair<ImageView, ImageRequestOptions>>()
+
+        override fun load(context: Context, imageView: ImageView, imageRequestOptions: ImageRequestOptions) {
+            pending.add(imageView to imageRequestOptions)
+        }
+
+        /**
+         * Reports, then draws, the oldest pending load of [url], as Glide does.
+         *
+         * @param url the URL whose load finishes.
+         */
+        fun finish(url: String) {
+            val index = pending.indexOfFirst { it.second.url == url }
+            if (index < 0) return
+            val (imageView, options) = pending.removeAt(index)
+            options.callback?.onImageLoaded(true)
+            val bitmap = Bitmap.createBitmap(10, 10, Bitmap.Config.ARGB_8888)
+            bitmap.eraseColor(if (url == OTHER_URL) Color.GREEN else Color.RED)
+            imageView.setImageDrawable(BitmapDrawable(imageView.resources, bitmap))
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+    }
+
     private object SolidRedImageLoader : ImageLoader {
         override fun load(context: Context, imageView: ImageView, imageRequestOptions: ImageRequestOptions) {
             val bitmap = Bitmap.createBitmap(10, 10, Bitmap.Config.ARGB_8888)
@@ -350,8 +450,16 @@ public class StackImageItemsChangeTest {
             border = null
         )
 
+        private const val IMAGE_URL = "https://example.com/image.png"
+        private const val OTHER_URL = "https://example.com/other.png"
+
         private const val IMAGE = """
-            { "type": "image_url", "url": "https://example.com/image.png", "media_fit": "center_crop" }
+            { "type": "image_url", "url": "$IMAGE_URL", "media_fit": "center_crop" }
+        """
+
+        /** A second image, at another URL. */
+        private const val OTHER_IMAGE = """
+            { "type": "image_url", "url": "$OTHER_URL", "media_fit": "center_crop" }
         """
 
         /** [IMAGE] again, letterboxed instead of cropped. */

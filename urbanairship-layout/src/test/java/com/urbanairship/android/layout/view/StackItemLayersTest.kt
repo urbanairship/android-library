@@ -191,7 +191,12 @@ public class StackItemLayersTest {
         }
     }
 
-    /** Attaches [view] at [BOX] square, which loads its images, and lays it out. */
+    /**
+     * Attaches [view] at [BOX] square, which loads its images, and lays it out.
+     *
+     * @param view the stack to attach.
+     * @return [view], laid out.
+     */
     private fun render(view: View): View {
         activity.setContentView(view, LayoutParams(BOX, BOX))
         shadowOf(Looper.getMainLooper()).idle()

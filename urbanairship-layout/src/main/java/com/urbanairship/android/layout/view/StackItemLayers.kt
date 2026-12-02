@@ -105,7 +105,7 @@ internal class StackItemLayers(
     }
 
     private fun makeLayer(item: StackItemInfo): View = when (item) {
-        is StackItemInfo.ShapeItem -> View(context).apply {
+        is StackItemInfo.ShapeItem -> ShapeLayerView(context).apply {
             background = item.shape.getDrawable(context)
         }
         is StackItemInfo.IconItem -> ImageView(context).apply {
@@ -159,4 +159,15 @@ internal class StackItemLayers(
         }
         return imageView
     }
+}
+
+/** A shape layer that fills the stack without asking it for any size of its own. */
+private class ShapeLayerView(context: Context) : View(context) {
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        // Unlike a plain View, which takes all the room an auto-sized stack offers it.
+        setMeasuredDimension(exactSizeOrZero(widthMeasureSpec), exactSizeOrZero(heightMeasureSpec))
+    }
+
+    private fun exactSizeOrZero(spec: Int): Int =
+        if (MeasureSpec.getMode(spec) == MeasureSpec.EXACTLY) MeasureSpec.getSize(spec) else 0
 }

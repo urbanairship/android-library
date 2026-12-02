@@ -41,15 +41,14 @@ internal fun StackImage.resolveState(state: ThomasState?): StackImageState {
         return StackImageState(items, contentDescription, localizedContentDescription)
     }
 
+    val overriddenDescription = state.resolveOptional(overrides = viewOverrides?.contentDescription)
+    val overriddenLocalized = state.resolveOptional(overrides = viewOverrides?.localizedContentDescription)
+    // A matching description override replaces both declared ones, so neither declared field can hide it.
+    val isOverridden = overriddenDescription != null || overriddenLocalized != null
+
     return StackImageState(
         items = state.resolveOptional(overrides = viewOverrides?.items, default = items),
-        contentDescription = state.resolveOptional(
-            overrides = viewOverrides?.contentDescription,
-            default = contentDescription
-        ),
-        localizedContentDescription = state.resolveOptional(
-            overrides = viewOverrides?.localizedContentDescription,
-            default = localizedContentDescription
-        )
+        contentDescription = if (isOverridden) overriddenDescription else contentDescription,
+        localizedContentDescription = if (isOverridden) overriddenLocalized else localizedContentDescription
     )
 }
