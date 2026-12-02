@@ -919,35 +919,43 @@ internal class CheckboxInfo(json: JsonMap) : CheckableInfo(json), RecentlyIdenti
     val reportingValue: JsonValue = json.requireField("reporting_value")
 }
 
-internal class StackImageButtonInfo(json: JsonMap) : ButtonInfo(json) {
-    val items = json.requireField<JsonList>("items").map { StackItemInfo.fromJson(it) }
-    val viewOverrides: ViewOverrides? = json.optionalMap("view_overrides")?.let { ViewOverrides(it) }
+/** A view drawn from a stack of [StackItemInfo] layers, whose items and content description state can override. */
+internal interface StackImage : Accessible {
+    val items: List<StackItemInfo>
+    val viewOverrides: StackImageViewOverrides?
+}
 
-    internal class ViewOverrides(json: JsonMap) {
-        // Handle items override - maintain backward compatibility
-        val overrides = json.optionalList("items")?.firstOrNull()?.let { itemsJson ->
-            val itemsList = itemsJson.map?.requireField<JsonList>("value")
-            itemsList?.map { item ->
-                ViewPropertyOverride(
-                    itemsJson,
-                    valueParser = { json ->
-                        json.list?.map { StackItemInfo.fromJson(it) }
-                    }
-                )
-            }
-        }
-
-        // Add content description overrides
-        val contentDescription = json.optionalList("content_description")?.map {
-            ViewPropertyOverride(it, valueParser = { value -> value.optString() })
-        }
-
-        val localizedContentDescription = json.optionalList("localized_content_description")?.map {
-            ViewPropertyOverride(it) { value ->
-                value.optMap()?.let { LocalizedContentDescription(it) }
-            }
+/** The `view_overrides` a [StackImage] supports. */
+internal class StackImageViewOverrides(json: JsonMap) {
+    // Handle items override - maintain backward compatibility
+    val items = json.optionalList("items")?.firstOrNull()?.let { itemsJson ->
+        val itemsList = itemsJson.map?.requireField<JsonList>("value")
+        itemsList?.map { item ->
+            ViewPropertyOverride(
+                itemsJson,
+                valueParser = { json ->
+                    json.list?.map { StackItemInfo.fromJson(it) }
+                }
+            )
         }
     }
+
+    // Add content description overrides
+    val contentDescription = json.optionalList("content_description")?.map {
+        ViewPropertyOverride(it, valueParser = { value -> value.optString() })
+    }
+
+    val localizedContentDescription = json.optionalList("localized_content_description")?.map {
+        ViewPropertyOverride(it) { value ->
+            value.optMap()?.let { LocalizedContentDescription(it) }
+        }
+    }
+}
+
+internal class StackImageButtonInfo(json: JsonMap) : ButtonInfo(json), StackImage {
+    override val items = json.requireField<JsonList>("items").map { StackItemInfo.fromJson(it) }
+    override val viewOverrides: StackImageViewOverrides? =
+        json.optionalMap("view_overrides")?.let { StackImageViewOverrides(it) }
 
     internal enum class StackItemType(
         private val value: String
@@ -1019,8 +1027,10 @@ internal sealed interface StackItemInfo {
 internal class StackImageViewInfo(
     json: JsonMap
 ) : ViewInfo(), View by view(json), Accessible by accessible(json),
-    Identifiable by identifiable(json) {
-    val items = json.requireField<JsonList>("items").map { StackItemInfo.fromJson(it) }
+    Identifiable by identifiable(json), StackImage {
+    override val items = json.requireField<JsonList>("items").map { StackItemInfo.fromJson(it) }
+    override val viewOverrides: StackImageViewOverrides? =
+        json.optionalMap("view_overrides")?.let { StackImageViewOverrides(it) }
     val accessibilityActions = json.optionalList("accessibility_actions")
         ?.let { AccessibilityAction.fromList(it) }
 }

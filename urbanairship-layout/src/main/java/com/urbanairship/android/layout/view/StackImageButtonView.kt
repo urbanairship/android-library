@@ -26,6 +26,8 @@ import com.urbanairship.android.layout.model.ImageButtonModel
 import com.urbanairship.android.layout.model.ItemProperties
 import com.urbanairship.android.layout.model.LabelModel
 import com.urbanairship.android.layout.model.StackImageButtonModel
+import com.urbanairship.android.layout.model.StackImageState
+import com.urbanairship.android.layout.model.resolveState
 import com.urbanairship.android.layout.property.CheckboxStyle
 import com.urbanairship.android.layout.property.HorizontalPosition
 import com.urbanairship.android.layout.property.Image
@@ -53,7 +55,7 @@ internal class StackImageButtonView(
 
     private var visibilityChangeListener: BaseView.VisibilityChangeListener? = null
 
-    private var lastState: StackImageButtonModel.ResolvedState? = null
+    private var lastState: StackImageState? = null
 
     /** The state its items were last rendered for. */
     private var currentState: ThomasState? = null
@@ -113,7 +115,7 @@ internal class StackImageButtonView(
             setPadding(0, 0, 0, 0)
 
             // Set the content description using resolved content description
-            model.resolveContentDescription(context, null)?.ifNotEmpty {
+            model.viewInfo.resolveState(null).resolveContentDescription(context)?.ifNotEmpty {
                 contentDescription = it
             }
         }
@@ -127,14 +129,14 @@ internal class StackImageButtonView(
 
     private fun updateButton(state: ThomasState?) {
         currentState = state
-        val resolvedState = model.resolveState(context, state)
+        val resolvedState = model.viewInfo.resolveState(state)
         if (resolvedState == this.lastState) {
             return
         }
 
         resolvedState.items?.let { renderItems(it) }
 
-        val newContentDescription = model.resolveContentDescription(context, state)
+        val newContentDescription = resolvedState.resolveContentDescription(context)
         if (newContentDescription != button.contentDescription) {
             button.contentDescription = newContentDescription
         }

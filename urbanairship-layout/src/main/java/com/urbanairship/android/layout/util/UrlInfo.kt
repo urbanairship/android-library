@@ -5,8 +5,7 @@ import com.urbanairship.android.layout.info.HasBackgrounds
 import com.urbanairship.android.layout.info.HasParallaxBackgrounds
 import com.urbanairship.android.layout.info.ImageButtonInfo
 import com.urbanairship.android.layout.info.MediaInfo
-import com.urbanairship.android.layout.info.StackImageButtonInfo
-import com.urbanairship.android.layout.info.StackImageViewInfo
+import com.urbanairship.android.layout.info.StackImage
 import com.urbanairship.android.layout.info.StackItemInfo
 import com.urbanairship.android.layout.info.ViewGroupInfo
 import com.urbanairship.android.layout.info.ViewInfo
@@ -91,24 +90,9 @@ public class UrlInfo(
                         }
                     }
                 }
-                is StackImageButtonInfo -> {
-                    for (item in info.items) {
-                        if (item is StackItemInfo.ImageItem) {
-                            result.add(UrlInfo(UrlType.IMAGE, item.imageUrl))
-                            item.urlSelectors.mapTo(result) { UrlInfo(UrlType.IMAGE, it.url) }
-                        }
-                    }
-                    info.viewOverrides?.overrides?.forEach { override ->
-                        override.value?.forEach { item ->
-                            if (item is StackItemInfo.ImageItem) {
-                                result.add(UrlInfo(UrlType.IMAGE, item.imageUrl))
-                                item.urlSelectors.mapTo(result) { UrlInfo(UrlType.IMAGE, it.url) }
-                            }
-                        }
-                    }
-                }
-                is StackImageViewInfo -> {
-                    for (item in info.items) {
+                is StackImage -> {
+                    val overrideItems = info.viewOverrides?.items?.flatMap { it.value.orEmpty() }
+                    for (item in info.items + overrideItems.orEmpty()) {
                         if (item is StackItemInfo.ImageItem) {
                             result.add(UrlInfo(UrlType.IMAGE, item.imageUrl))
                             item.urlSelectors.mapTo(result) { UrlInfo(UrlType.IMAGE, it.url) }

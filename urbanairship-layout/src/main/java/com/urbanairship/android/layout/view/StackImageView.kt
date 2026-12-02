@@ -18,7 +18,9 @@ import com.urbanairship.android.layout.info.StackItemInfo
 import com.urbanairship.android.layout.model.Background
 import com.urbanairship.android.layout.model.BaseModel
 import com.urbanairship.android.layout.model.ItemProperties
+import com.urbanairship.android.layout.model.StackImageState
 import com.urbanairship.android.layout.model.StackImageViewModel
+import com.urbanairship.android.layout.model.resolveState
 import com.urbanairship.android.layout.property.Image
 import com.urbanairship.android.layout.property.MediaFit
 import com.urbanairship.android.layout.util.LayoutUtils
@@ -46,6 +48,11 @@ internal class StackImageView(
     /** The shape item's drawable, which the view's own background and border are laid over. */
     private var baseBackground: Drawable? = null
 
+    private var lastState: StackImageState? = null
+
+    /** The state its items were last rendered for. */
+    private var currentState: ThomasState? = null
+
     init {
         model.contentDescription(context).ifNotEmpty { contentDescription = it }
 
@@ -60,7 +67,7 @@ internal class StackImageView(
                 this@StackImageView.isEnabled = enabled
             }
 
-            override fun onStateUpdated(state: ThomasState) {}
+            override fun onStateUpdated(state: ThomasState) = update(state)
 
             override fun setVisibility(visible: Boolean) {
                 this@StackImageView.isVisible = visible
@@ -89,7 +96,23 @@ internal class StackImageView(
     }
 
     override fun onEnvironmentConditionsChanged() {
-        renderItems(model.viewInfo.items)
+        lastState = null
+        update(currentState)
+    }
+
+    private fun update(state: ThomasState?) {
+        currentState = state
+        val resolved = model.viewInfo.resolveState(state)
+        if (resolved == lastState) return
+
+        resolved.items?.let { renderItems(it) }
+
+        val description = resolved.resolveContentDescription(context)
+        if (description != contentDescription) {
+            contentDescription = description
+        }
+
+        lastState = resolved
     }
 
     private fun renderItems(items: List<StackItemInfo>) {
