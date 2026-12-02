@@ -1,5 +1,6 @@
 package com.urbanairship.android.layout.widget
 
+import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.RectF
 import android.view.ViewGroup
@@ -27,6 +28,30 @@ internal class CropImageDelegate(view: ImageView) {
 
     private var parentWidthSpec: Int = 0
     private var parentHeightSpec: Int = 0
+
+    /**
+     * The fraction of the view's size the image is drawn at, centred. Media fit and crop position
+     * apply as if the view were that size; the view's background and touch area keep its full size.
+     */
+    var contentScale: Float = 1f
+        set(value) {
+            if (field == value) return
+            field = value
+            weakView.get()?.invalidate()
+        }
+
+    /** Runs [drawContent], the view's own image drawing, scaled by [contentScale] about the view's centre. */
+    fun drawScaled(canvas: Canvas, drawContent: () -> Unit) {
+        val view = weakView.get()
+        if (view == null || contentScale == 1f) {
+            drawContent()
+            return
+        }
+        val saveCount = canvas.save()
+        canvas.scale(contentScale, contentScale, view.width / 2f, view.height / 2f)
+        drawContent()
+        canvas.restoreToCount(saveCount)
+    }
 
     init {
         view.scaleType = ScaleType.MATRIX

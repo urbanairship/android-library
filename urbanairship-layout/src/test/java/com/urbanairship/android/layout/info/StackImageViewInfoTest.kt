@@ -45,6 +45,28 @@ public class StackImageViewInfoTest {
     }
 
     @Test
+    public fun testParsesImageItemScale() {
+        val item = StackItemInfo.fromJson(
+            JsonValue.parseString(
+                """{ "type": "image_url", "url": "https://example.com/a.png", "media_fit": "center_inside", "scale": 0.4 }"""
+            )
+        ) as StackItemInfo.ImageItem
+
+        assertEquals(0.4f, item.scale)
+    }
+
+    @Test
+    public fun testImageItemScaleDefaultsToFullSize() {
+        val item = StackItemInfo.fromJson(
+            JsonValue.parseString(
+                """{ "type": "image_url", "url": "https://example.com/a.png", "media_fit": "center_inside" }"""
+            )
+        ) as StackItemInfo.ImageItem
+
+        assertEquals(1f, item.scale)
+    }
+
+    @Test
     public fun testViewOverridesAreOptional() {
         val info = ViewInfo.viewInfoFromJson(
             JsonValue.parseString(

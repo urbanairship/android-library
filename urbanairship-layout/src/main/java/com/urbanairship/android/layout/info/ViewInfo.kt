@@ -978,6 +978,8 @@ internal sealed interface StackItemInfo {
         val mediaFit: MediaFit,
         val cropPosition: Position,
         val urlSelectors: List<MediaUrlSelector> = emptyList(),
+        /** The fraction of the item's box the image is drawn in, centred. */
+        val scale: Float = 1f,
     ) : StackItemInfo {
         fun resolveUrl(environment: SelectorEnvironment): String =
             MediaUrlSelector.resolve(imageUrl, urlSelectors, environment)
@@ -1003,6 +1005,7 @@ internal sealed interface StackItemInfo {
                         cropPosition = content["position"]?.let(Position::fromJson) ?: Position.CENTER,
                         urlSelectors = content.optionalList("url_selectors")
                             ?.let(MediaUrlSelector::fromJsonList) ?: emptyList(),
+                        scale = content.optionalField("scale") ?: 1f,
                     )
                 }
                 else -> throw IllegalArgumentException("Unknown StackItem type: $type")

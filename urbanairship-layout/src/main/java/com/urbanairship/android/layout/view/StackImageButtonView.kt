@@ -160,6 +160,7 @@ internal class StackImageButtonView(
     private fun createOrUpdateIcon(icon: Image.Icon) {
         with(button) {
             scaleType = FIT_CENTER
+            contentScale = 1f
             setImageDrawable(icon.getDrawable(context, isEnabled))
             imageTintList =
                 LayoutUtils.pressedColorStateList(icon.tint.resolve(context))
@@ -174,6 +175,7 @@ internal class StackImageButtonView(
     private var loadedImageUrl: String? = null
 
     private fun createOrUpdateImage(item: StackItemInfo.ImageItem) {
+        button.contentScale = item.scale
         val resolvedUrl = item.resolveUrl(SelectorEnvironment.from(context))
         if (resolvedUrl == loadedImageUrl) return
         loadedImageUrl = resolvedUrl

@@ -131,6 +131,7 @@ internal class StackImageView(
     private fun createOrUpdateIcon(icon: Image.Icon) {
         with(imageView) {
             scaleType = FIT_CENTER
+            contentScale = 1f
             setImageDrawable(icon.getDrawable(context, isEnabled))
             imageTintList = LayoutUtils.pressedColorStateList(icon.tint.resolve(context))
         }
@@ -143,6 +144,7 @@ internal class StackImageView(
     private var loadedImageUrl: String? = null
 
     private fun createOrUpdateImage(item: StackItemInfo.ImageItem) {
+        imageView.contentScale = item.scale
         val resolvedUrl = item.resolveUrl(SelectorEnvironment.from(context))
         if (resolvedUrl == loadedImageUrl) return
         loadedImageUrl = resolvedUrl
