@@ -225,20 +225,21 @@ public class ThomasBannerView internal constructor(
      *
      * Only the edges the banner reaches are kept clear: the edge it is anchored to, and both sides
      * of an axis it fills. A full-width bottom banner keeps clear of the bottom, left and right; an
-     * `80%`-wide one centred at the bottom keeps clear of the bottom only. Both the padding and what
-     * the frame is handed come from [ViewCompat.getRootWindowInsets], so neither depends on what the
-     * host or its earlier siblings consumed. A respected, reached edge keeps the frame
-     * `max(inset, margin)` from the window edge, so the margin counts toward the inset; in the
-     * safe-area region the margin is added to the inset instead, as the region's edge is the inset.
-     * A banner that reaches the bottom also clears the part of the IME it overlaps whatever that
-     * edge's mode, and hands its frame the bottom inset less that part, so content above the
-     * keyboard doesn't also clear the navigation bar.
+     * `80%`-wide one centred at the bottom keeps clear of the bottom only. A respected, reached edge
+     * keeps the frame `max(inset, margin)` from the window edge; in the safe-area region the margin
+     * is added to the inset instead. A negative margin never pulls the frame into a respected inset.
+     * Both the padding and
+     * what the frame is handed come from [ViewCompat.getRootWindowInsets], so neither depends on what
+     * the host or its earlier siblings consumed. A banner that reaches the
+     * bottom also clears the part of the IME it overlaps whatever that edge's mode, and hands its
+     * frame the bottom inset less that part, so content above the keyboard doesn't also clear the
+     * navigation bar.
      */
     private fun applyWindowInsets() {
         val insets = ViewCompat.getRootWindowInsets(this) ?: return
 
-        // The placement shown, not the view environment's, which a condition can't change.
-        val placement = resolvedPlacement()
+        // The placement the frame was built for, so the padding and the frame's margins always agree.
+        val placement = shownPlacement
         val safeArea = placement.safeArea
         val bars = insets.safeAreaInsets()
         val ime = insets.getInsets(WindowInsetsCompat.Type.ime())

@@ -306,6 +306,36 @@ public class ThomasBannerSafeAreaTest {
     }
 
     @Test
+    public fun testAMarginCountsTowardTheRespectedInsetOnItsPhysicalSideRightToLeft() {
+        val banner = banner(
+            """"safe_area_insets": {"type": "all", "mode": "respect"}, "size_relative_to": {"type": "window"},
+               "margin": {"top": 0, "bottom": 0, "start": 30, "end": 5}""",
+            rtl = true
+        )
+
+        assertEquals("the end margin sits inside the left inset", 20, frame(banner).left)
+        assertEquals("the start margin is past the right inset", 270, frame(banner).right)
+    }
+
+    @Test
+    public fun testABottomBannerKeepsItsMarginAboveTheKeyboard() {
+        val withKeyboard = WindowInsetsCompat.Builder()
+            .setInsets(WindowInsetsCompat.Type.systemBars(), bars)
+            .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, 300))
+            .build()
+        every { ViewCompat.getRootWindowInsets(any()) } returns withKeyboard
+
+        val banner = banner(
+            """"safe_area_insets": {"type": "all", "mode": "respect"}, "size_relative_to": {"type": "window"},
+               "margin": {"top": 0, "bottom": 16, "start": 0, "end": 0}""",
+            withKeyboard,
+            vertical = "bottom"
+        )
+
+        assertEquals(316, banner.height - frame(banner).bottom)
+    }
+
+    @Test
     public fun testAMarginIsAddedToTheInsetInTheSafeArea() {
         val banner = banner(
             """"safe_area_insets": {"type": "all", "mode": "respect"}, "size_relative_to": {"type": "safe_area"},
