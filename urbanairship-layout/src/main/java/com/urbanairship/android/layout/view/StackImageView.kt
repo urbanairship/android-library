@@ -43,6 +43,8 @@ internal class StackImageView(
 
     private var visibilityChangeListener: BaseView.VisibilityChangeListener? = null
 
+    private val layers = StackItemLayers(this, viewEnvironment, itemProperties)
+
     private val imageView: CropImageView by lazy { makeImageView() }
 
     /** The shape item's drawable, which the view's own background and border are laid over. */
@@ -82,6 +84,7 @@ internal class StackImageView(
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
         super.onVisibilityChanged(changedView, visibility)
         visibilityChangeListener?.onVisibilityChanged(visibility)
+        if (visibility == VISIBLE) layers.onVisible()
     }
 
     private fun makeImageView(): CropImageView {
@@ -116,15 +119,16 @@ internal class StackImageView(
     }
 
     private fun renderItems(items: List<StackItemInfo>) {
-        items.forEach { item ->
-            when (item) {
-                is StackItemInfo.ShapeItem -> {
-                    baseBackground = item.shape.getDrawable(context)
-                    background = baseBackground
-                }
-                is StackItemInfo.IconItem -> createOrUpdateIcon(item.icon as Image.Icon)
-                is StackItemInfo.ImageItem -> createOrUpdateImage(item)
-            }
+        val plan = StackItemPlan.of(items)
+        plan.base?.let {
+            baseBackground = it.shape.getDrawable(context)
+            background = baseBackground
+        }
+        layers.render(plan)
+        when (val main = plan.main) {
+            is StackItemInfo.IconItem -> createOrUpdateIcon(main.icon as Image.Icon)
+            is StackItemInfo.ImageItem -> createOrUpdateImage(main)
+            else -> Unit
         }
     }
 
@@ -136,7 +140,7 @@ internal class StackImageView(
             imageTintList = LayoutUtils.pressedColorStateList(icon.tint.resolve(context))
         }
         if (imageView.parent == null) {
-            addView(imageView)
+            addView(imageView, layers.mainIndex)
         }
     }
 
@@ -162,7 +166,7 @@ internal class StackImageView(
             }
 
             if (imageView.parent == null) {
-                addView(imageView)
+                addView(imageView, layers.mainIndex)
             }
 
             var isLoaded = false

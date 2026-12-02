@@ -55,6 +55,8 @@ internal class StackImageButtonView(
 
     private var visibilityChangeListener: BaseView.VisibilityChangeListener? = null
 
+    private val layers = StackItemLayers(this, viewEnvironment, itemProperties)
+
     private var lastState: StackImageState? = null
 
     /** The state its items were last rendered for. */
@@ -98,6 +100,7 @@ internal class StackImageButtonView(
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
         super.onVisibilityChanged(changedView, visibility)
         visibilityChangeListener?.onVisibilityChanged(visibility)
+        if (visibility == VISIBLE) layers.onVisible()
     }
 
     private fun buildLayerDrawable(
@@ -145,16 +148,24 @@ internal class StackImageButtonView(
     }
 
     private fun renderItems(items: List<StackItemInfo>) {
-        items.forEach { item ->
-            when (item) {
-                is StackItemInfo.ShapeItem -> {
-                    baseBackground = buildLayerDrawable(context, item.shape)
-                    background = baseBackground
-                }
-                is StackItemInfo.IconItem -> createOrUpdateIcon(item.icon as Image.Icon)
-                is StackItemInfo.ImageItem -> createOrUpdateImage(item)
-            }
+        val plan = StackItemPlan.of(items)
+        plan.base?.let {
+            baseBackground = buildLayerDrawable(context, it.shape)
+            background = baseBackground
         }
+        layers.render(plan)
+        when (val main = plan.main) {
+            is StackItemInfo.IconItem -> createOrUpdateIcon(main.icon as Image.Icon)
+            is StackItemInfo.ImageItem -> createOrUpdateImage(main)
+            else -> addEmptyButton()
+        }
+    }
+
+    /** Adds the button with nothing of its own to draw, so a stack of shapes still takes taps. */
+    private fun addEmptyButton() {
+        if (button.parent != null) return
+        applyIconRippleEffect(button, model.viewInfo.tapEffect)
+        addView(button, layers.mainIndex)
     }
 
     private fun createOrUpdateIcon(icon: Image.Icon) {
@@ -167,7 +178,7 @@ internal class StackImageButtonView(
         }
         applyIconRippleEffect(button, model.viewInfo.tapEffect)
         if (button.parent == null) {
-            addView(button)
+            addView(button, layers.mainIndex)
         }
     }
 
@@ -195,7 +206,7 @@ internal class StackImageButtonView(
             applyImageRippleEffect(button, model.viewInfo.tapEffect, model.viewInfo.border?.radii { dpToPx(context, it) })
 
             if (button.parent == null) {
-                addView(button)
+                addView(button, layers.mainIndex)
             }
 
             var isLoaded = false
