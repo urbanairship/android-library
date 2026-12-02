@@ -142,14 +142,60 @@ public class StackImageItemsChangeTest {
         assertEquals(Color.RED, view.pixel(CENTER, CENTER))
     }
 
-    private fun stackImageView(items: String, override: String): Pair<View, BaseModel.Listener> {
+    @Test
+    public fun testViewKeepsAnIconWhenAStaleImageArrivesAfterIt() {
+        every { Airship.imageLoader } returns GlideOrderImageLoader
+        val (view, listener) = stackImageView(items = IMAGE, override = ICON)
+
+        listener.onStateUpdated(stateWhere(ON to "yes"))
+        GlideOrderImageLoader.finish()
+        assertEquals(Color.TRANSPARENT, view.pixel(CENTER, CORNER))
+    }
+
+    @Test
+    public fun testButtonStaysEmptyWhenAStaleImageArrivesAfterIt() {
+        every { Airship.imageLoader } returns GlideOrderImageLoader
+        val (view, listener) = stackImageButton(items = IMAGE, override = rect(GREEN))
+
+        listener.onStateUpdated(stateWhere(ON to "yes"))
+        GlideOrderImageLoader.finish()
+        assertEquals(Color.GREEN, view.pixel(CENTER, CENTER))
+    }
+
+    @Test
+    public fun testViewKeepsItsImageLayersWhenOnlyTheDescriptionChanges() {
+        val loads = CountingImageLoader()
+        every { Airship.imageLoader } returns loads
+        val (view, listener) = stackImageView(items = "$IMAGE, $ICON", override = null)
+        view.pixel(CENTER, CENTER)
+        val before = loads.count
+
+        listener.onStateUpdated(stateWhere(ON to "yes"))
+        view.pixel(CENTER, CENTER)
+        assertEquals(before, loads.count)
+    }
+
+    @Test
+    public fun testButtonKeepsItsImageLayersWhenOnlyTheDescriptionChanges() {
+        val loads = CountingImageLoader()
+        every { Airship.imageLoader } returns loads
+        val (view, listener) = stackImageButton(items = "$IMAGE, $ICON", override = null)
+        view.pixel(CENTER, CENTER)
+        val before = loads.count
+
+        listener.onStateUpdated(stateWhere(ON to "yes"))
+        view.pixel(CENTER, CENTER)
+        assertEquals(before, loads.count)
+    }
+
+    private fun stackImageView(items: String, override: String?): Pair<View, BaseModel.Listener> {
         val info = StackImageViewInfo(JsonValue.parseString(json("stack_image_view", items, override)).requireMap())
         val model = StackImageViewModel(info, mockk(relaxed = true), ModelProperties(pagerPageId = null))
         val view = render(StackImageView(context, model, viewEnvironment, itemProperties = null))
         return view to model.listener!!
     }
 
-    private fun stackImageButton(items: String, override: String): Pair<View, BaseModel.Listener> {
+    private fun stackImageButton(items: String, override: String?): Pair<View, BaseModel.Listener> {
         val info = StackImageButtonInfo(JsonValue.parseString(json("stack_image_button", items, override)).requireMap())
         val model = StackImageButtonModel(
             info,
@@ -162,20 +208,26 @@ public class StackImageItemsChangeTest {
         return view to model.listener!!
     }
 
-    private fun json(type: String, items: String, override: String): String = """
-        {
-          "type": "$type",
-          "identifier": "stack",
-          "tap_effect": { "type": "none" },
-          "items": [ $items ],
-          "view_overrides": {
-            "items": [{
-              "when_state_matches": { "scope": ["$ON"], "value": { "equals": "yes" } },
-              "value": [ $override ]
-            }]
-          }
-        }
-    """
+    /** A stack whose [override] items, or with none only its description, apply when [ON] is "yes". */
+    private fun json(type: String, items: String, override: String?): String {
+        val key = if (override == null) "content_description" else "items"
+        val value = if (override == null) "\"on\"" else "[ $override ]"
+        return """
+            {
+              "type": "$type",
+              "identifier": "stack",
+              "tap_effect": { "type": "none" },
+              "content_description": "off",
+              "items": [ $items ],
+              "view_overrides": {
+                "$key": [{
+                  "when_state_matches": { "scope": ["$ON"], "value": { "equals": "yes" } },
+                  "value": $value
+                }]
+              }
+            }
+        """
+    }
 
     /** Attaches [view] at [BOX] square, which loads its image, and lays it out. */
     private fun render(view: View): View {
@@ -212,6 +264,35 @@ public class StackImageItemsChangeTest {
         asyncView = null,
         capabilities = ThomasCapabilities.NONE
     )
+
+    /** Holds each load until [finish], then reports it before setting the image, as Glide does. */
+    private object GlideOrderImageLoader : ImageLoader {
+        private val pending = mutableListOf<Pair<ImageView, ImageRequestOptions>>()
+
+        override fun load(context: Context, imageView: ImageView, imageRequestOptions: ImageRequestOptions) {
+            pending.add(imageView to imageRequestOptions)
+        }
+
+        fun finish() {
+            val loads = pending.toList()
+            pending.clear()
+            loads.forEach { (imageView, options) ->
+                options.callback?.onImageLoaded(true)
+                val bitmap = Bitmap.createBitmap(10, 10, Bitmap.Config.ARGB_8888)
+                bitmap.eraseColor(Color.RED)
+                imageView.setImageDrawable(BitmapDrawable(imageView.resources, bitmap))
+            }
+        }
+    }
+
+    private class CountingImageLoader : ImageLoader {
+        var count = 0
+
+        override fun load(context: Context, imageView: ImageView, imageRequestOptions: ImageRequestOptions) {
+            count++
+            SolidRedImageLoader.load(context, imageView, imageRequestOptions)
+        }
+    }
 
     private object SolidRedImageLoader : ImageLoader {
         override fun load(context: Context, imageView: ImageView, imageRequestOptions: ImageRequestOptions) {

@@ -104,7 +104,10 @@ internal class StackImageView(
         val resolved = model.viewInfo.resolveState(state)
         if (resolved == lastState) return
 
-        resolved.items?.let { renderItems(it) }
+        // Only when the items change, so a description-only change doesn't reload every image layer.
+        if (resolved.items != lastState?.items) {
+            resolved.items?.let { renderItems(it) }
+        }
 
         val description = resolved.resolveContentDescription(context)
         if (description != contentDescription) {
@@ -166,6 +169,8 @@ internal class StackImageView(
         imageView.contentScale = item.scale
         val resolvedUrl = item.resolveUrl(SelectorEnvironment.from(context))
         if (resolvedUrl == loadedImageUrl) return
+        // An icon left in place would show untinted at the image's scale until the image arrives.
+        if (loadedImageUrl == null) imageView.setImageDrawable(null)
         forgetImage()
         loadedImageUrl = resolvedUrl
         val generation = imageGeneration
@@ -196,7 +201,8 @@ internal class StackImageView(
                     .setImageSizeResolver(ThomasImageSizeResolver(itemProperties?.size, cached?.size))
                     .setImageLoadedCallback { success ->
                         if (generation != imageGeneration) {
-                            renderMain(main)
+                            // Posted: Glide sets the stale drawable after this callback returns.
+                            post { renderMain(main) }
                         } else if (success) {
                             isLoaded = true
                         } else {

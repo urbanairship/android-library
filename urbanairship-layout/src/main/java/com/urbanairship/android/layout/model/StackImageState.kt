@@ -8,7 +8,13 @@ import com.urbanairship.android.layout.info.StackImage
 import com.urbanairship.android.layout.info.StackItemInfo
 import com.urbanairship.android.layout.util.resolveContentDescription
 
-/** The items and description a [StackImage] shows for one state. */
+/**
+ * The items and description a [StackImage] shows for one state.
+ *
+ * @property items The items to draw, bottom first.
+ * @property contentDescription The plain description, if any.
+ * @property localizedContentDescription The localized description, if any.
+ */
 internal data class StackImageState(
     val items: List<StackItemInfo>?,
     val contentDescription: String? = null,

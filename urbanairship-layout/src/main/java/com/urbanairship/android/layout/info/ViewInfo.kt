@@ -925,7 +925,11 @@ internal interface StackImage : Accessible {
     val viewOverrides: StackImageViewOverrides?
 }
 
-/** The `view_overrides` a [StackImage] supports. */
+/**
+ * The `view_overrides` a [StackImage] supports.
+ *
+ * @param json The view's `view_overrides` object.
+ */
 internal class StackImageViewOverrides(json: JsonMap) {
     val items = json.optionalList("items")?.map {
         ViewPropertyOverride(it, valueParser = { value -> value.list?.map { StackItemInfo.fromJson(it) } })
