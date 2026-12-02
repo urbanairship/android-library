@@ -3,8 +3,6 @@ package com.urbanairship.android.layout.view
 
 import com.urbanairship.android.layout.property.SelectorEnvironment
 import android.content.Context
-import android.graphics.drawable.Drawable
-import android.graphics.drawable.LayerDrawable
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.FrameLayout.LayoutParams.MATCH_PARENT
@@ -33,7 +31,6 @@ import com.urbanairship.android.layout.property.HorizontalPosition
 import com.urbanairship.android.layout.property.Image
 import com.urbanairship.android.layout.property.MediaFit
 import com.urbanairship.android.layout.property.TapEffect
-import com.urbanairship.android.layout.shape.Shape
 import com.urbanairship.android.layout.util.LayoutUtils
 import com.urbanairship.android.layout.util.ResourceUtils
 import com.urbanairship.android.layout.util.ResourceUtils.dpToPx
@@ -62,13 +59,10 @@ internal class StackImageButtonView(
     /** The state its items were last rendered for. */
     private var currentState: ThomasState? = null
 
-    /** The shape item's drawable, which the view's own background and border are laid over. */
-    private var baseBackground: Drawable? = null
-
     private val button: CropImageButton by lazy { makeImageButton(model) }
 
     init {
-        renderItems(model.viewInfo.items)
+        updateButton(null)
 
         model.listener = object : ButtonModel.Listener {
             override fun setEnabled(enabled: Boolean) {
@@ -90,7 +84,7 @@ internal class StackImageButtonView(
                 LayoutUtils.dismissSoftKeyboard(this@StackImageButtonView)
 
             override fun setBackground(old: Background?, new: Background) {
-                LayoutUtils.updateBackground(this@StackImageButtonView, baseBackground, old, new)
+                layers.setBackground(old, new)
             }
         }
     }
@@ -101,11 +95,6 @@ internal class StackImageButtonView(
         super.onVisibilityChanged(changedView, visibility)
         visibilityChangeListener?.onVisibilityChanged(visibility)
         if (visibility == VISIBLE) layers.onVisible()
-    }
-
-    private fun buildLayerDrawable(
-        context: Context, shape: Shape): Drawable {
-        return shape.getDrawable(context)
     }
 
     private fun makeImageButton(model: StackImageButtonModel): CropImageButton {
@@ -149,26 +138,45 @@ internal class StackImageButtonView(
 
     private fun renderItems(items: List<StackItemInfo>) {
         val plan = StackItemPlan.of(items)
-        plan.base?.let {
-            baseBackground = buildLayerDrawable(context, it.shape)
-            background = baseBackground
-        }
         layers.render(plan)
-        when (val main = plan.main) {
-            is StackItemInfo.IconItem -> createOrUpdateIcon(main.icon as Image.Icon)
-            is StackItemInfo.ImageItem -> createOrUpdateImage(main)
+        renderMain(plan.main)
+    }
+
+    /** The item [renderMain] last drew, which a stale image load is replaced with. */
+    private var main: StackItemInfo? = null
+
+    private fun renderMain(item: StackItemInfo?) {
+        main = item
+        when (item) {
+            is StackItemInfo.IconItem -> createOrUpdateIcon(item.icon as Image.Icon)
+            is StackItemInfo.ImageItem -> createOrUpdateImage(item)
             else -> addEmptyButton()
         }
     }
 
-    /** Adds the button with nothing of its own to draw, so a stack of shapes still takes taps. */
+    /** Bumped whenever the image to show changes, so a load for an earlier one can tell it's stale. */
+    private var imageGeneration = 0
+
+    private fun forgetImage() {
+        loadedImageUrl = null
+        imageGeneration++
+    }
+
+    /** Shows the button with nothing of its own to draw, so a stack of shapes still takes taps. */
     private fun addEmptyButton() {
-        if (button.parent != null) return
+        forgetImage()
+        with(button) {
+            setImageDrawable(null)
+            imageTintList = null
+        }
         applyIconRippleEffect(button, model.viewInfo.tapEffect)
-        addView(button, layers.mainIndex)
+        if (button.parent == null) {
+            addView(button, layers.mainIndex)
+        }
     }
 
     private fun createOrUpdateIcon(icon: Image.Icon) {
+        forgetImage()
         with(button) {
             scaleType = FIT_CENTER
             contentScale = 1f
@@ -189,11 +197,15 @@ internal class StackImageButtonView(
         button.contentScale = item.scale
         val resolvedUrl = item.resolveUrl(SelectorEnvironment.from(context))
         if (resolvedUrl == loadedImageUrl) return
+        forgetImage()
         loadedImageUrl = resolvedUrl
+        val generation = imageGeneration
+        button.imageTintList = null
         val cached = viewEnvironment.imageCache()?.get(resolvedUrl)
         val url = cached?.path ?: resolvedUrl
 
         doOnAttach {
+            if (generation != imageGeneration) return@doOnAttach
             val parentLayoutParams = layoutParams
 
             if (item.mediaFit == MediaFit.FIT_CROP) {
@@ -216,7 +228,9 @@ internal class StackImageButtonView(
                 ImageRequestOptions.newBuilder(url)
                     .setImageSizeResolver(ThomasImageSizeResolver(itemProperties?.size, cached?.size))
                     .setImageLoadedCallback { success ->
-                        if (success) {
+                        if (generation != imageGeneration) {
+                            renderMain(main)
+                        } else if (success) {
                             isLoaded = true
                         }
                     }
@@ -229,7 +243,7 @@ internal class StackImageButtonView(
             // once they become visible and have a measured size.
             visibilityChangeListener = object : BaseView.VisibilityChangeListener {
                 override fun onVisibilityChanged(visibility: Int) {
-                    if (visibility == VISIBLE && !isLoaded) {
+                    if (visibility == VISIBLE && !isLoaded && generation == imageGeneration) {
                         loadImage(url)
                     }
                 }

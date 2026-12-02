@@ -1,0 +1,270 @@
+/* Copyright Airship and Contributors */
+package com.urbanairship.android.layout.view
+
+import android.app.Activity
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.drawable.BitmapDrawable
+import android.os.Looper
+import android.view.View
+import android.view.ViewGroup.LayoutParams
+import android.widget.ImageView
+import com.urbanairship.Airship
+import com.urbanairship.android.layout.environment.State
+import com.urbanairship.android.layout.environment.ThomasCapabilities
+import com.urbanairship.android.layout.environment.ThomasState
+import com.urbanairship.android.layout.environment.ViewEnvironment
+import com.urbanairship.android.layout.info.StackImageButtonInfo
+import com.urbanairship.android.layout.info.StackImageViewInfo
+import com.urbanairship.android.layout.model.Background
+import com.urbanairship.android.layout.model.BaseModel
+import com.urbanairship.android.layout.model.ModelProperties
+import com.urbanairship.android.layout.model.StackImageButtonModel
+import com.urbanairship.android.layout.model.StackImageViewModel
+import com.urbanairship.android.layout.property.Color as ThomasColor
+import com.urbanairship.images.ImageLoader
+import com.urbanairship.images.ImageRequestOptions
+import com.urbanairship.json.JsonValue
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.mockkObject
+import io.mockk.unmockkObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.GraphicsMode
+
+/** A stack view shows exactly its current items, over its own background, whatever they replaced. */
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@RunWith(RobolectricTestRunner::class)
+public class StackImageItemsChangeTest {
+
+    private val activity: Activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+    private val context: Context = activity
+    private val viewEnvironment: ViewEnvironment = mockk(relaxed = true) {
+        every { imageCache() } returns null
+    }
+
+    @Before
+    public fun setUp() {
+        mockkObject(Airship)
+        every { Airship.imageLoader } returns SolidRedImageLoader
+    }
+
+    @After
+    public fun tearDown() {
+        unmockkObject(Airship)
+    }
+
+    @Test
+    public fun testViewBackgroundSurvivesStateUpdates() {
+        val (view, listener) = stackImageView(items = rect(BLUE, scale = 0.5), override = rect(GREEN, scale = 0.5))
+        listener.setBackground(null, YELLOW_BACKGROUND)
+
+        listener.onStateUpdated(stateWhere(ON to "no"))
+        assertEquals(Color.YELLOW, view.pixel(CORNER, CORNER))
+
+        listener.onStateUpdated(stateWhere(ON to "yes"))
+        assertEquals(Color.YELLOW, view.pixel(CORNER, CORNER))
+    }
+
+    @Test
+    public fun testViewDropsItsBaseShapeWhenAnOverrideHasNone() {
+        val (view, listener) = stackImageView(items = rect(BLUE), override = "")
+
+        listener.onStateUpdated(stateWhere(ON to "yes"))
+        assertEquals(Color.TRANSPARENT, view.pixel(CENTER, CENTER))
+    }
+
+    @Test
+    public fun testViewDropsItsBaseShapeButKeepsItsBackground() {
+        val (view, listener) = stackImageView(items = rect(BLUE), override = "")
+        listener.setBackground(null, YELLOW_BACKGROUND)
+
+        listener.onStateUpdated(stateWhere(ON to "yes"))
+        assertEquals(Color.YELLOW, view.pixel(CENTER, CENTER))
+    }
+
+    @Test
+    public fun testViewRemovesItsImageWhenAnOverrideHasNone() {
+        val (view, listener) = stackImageView(items = IMAGE, override = rect(GREEN))
+
+        listener.onStateUpdated(stateWhere(ON to "yes"))
+        assertEquals(Color.GREEN, view.pixel(CENTER, CENTER))
+    }
+
+    @Test
+    public fun testButtonClearsItsImageWhenAnOverrideHasNone() {
+        val (view, listener) = stackImageButton(items = IMAGE, override = rect(GREEN))
+
+        listener.onStateUpdated(stateWhere(ON to "yes"))
+        assertEquals(Color.GREEN, view.pixel(CENTER, CENTER))
+    }
+
+    @Test
+    public fun testViewDrawsAnImageUntintedAfterAnIcon() {
+        val (view, listener) = stackImageView(items = ICON, override = IMAGE)
+
+        listener.onStateUpdated(stateWhere(ON to "yes"))
+        assertEquals(Color.RED, view.pixel(CENTER, CENTER))
+    }
+
+    @Test
+    public fun testButtonDrawsAnImageUntintedAfterAnIcon() {
+        val (view, listener) = stackImageButton(items = ICON, override = IMAGE)
+
+        listener.onStateUpdated(stateWhere(ON to "yes"))
+        assertEquals(Color.RED, view.pixel(CENTER, CENTER))
+    }
+
+    @Test
+    public fun testViewReloadsAnImageAfterAnIconReplacedIt() {
+        val (view, listener) = stackImageView(items = IMAGE, override = ICON)
+
+        listener.onStateUpdated(stateWhere(ON to "yes"))
+        listener.onStateUpdated(stateWhere(ON to "no"))
+        assertEquals(Color.RED, view.pixel(CENTER, CENTER))
+    }
+
+    @Test
+    public fun testButtonReloadsAnImageAfterAnIconReplacedIt() {
+        val (view, listener) = stackImageButton(items = IMAGE, override = ICON)
+
+        listener.onStateUpdated(stateWhere(ON to "yes"))
+        listener.onStateUpdated(stateWhere(ON to "no"))
+        assertEquals(Color.RED, view.pixel(CENTER, CENTER))
+    }
+
+    private fun stackImageView(items: String, override: String): Pair<View, BaseModel.Listener> {
+        val info = StackImageViewInfo(JsonValue.parseString(json("stack_image_view", items, override)).requireMap())
+        val model = StackImageViewModel(info, mockk(relaxed = true), ModelProperties(pagerPageId = null))
+        val view = render(StackImageView(context, model, viewEnvironment, itemProperties = null))
+        return view to model.listener!!
+    }
+
+    private fun stackImageButton(items: String, override: String): Pair<View, BaseModel.Listener> {
+        val info = StackImageButtonInfo(JsonValue.parseString(json("stack_image_button", items, override)).requireMap())
+        val model = StackImageButtonModel(
+            info,
+            formState = null,
+            pagerState = null,
+            environment = mockk(relaxed = true),
+            properties = ModelProperties(pagerPageId = null)
+        )
+        val view = render(StackImageButtonView(context, model, viewEnvironment, itemProperties = null))
+        return view to model.listener!!
+    }
+
+    private fun json(type: String, items: String, override: String): String = """
+        {
+          "type": "$type",
+          "identifier": "stack",
+          "tap_effect": { "type": "none" },
+          "items": [ $items ],
+          "view_overrides": {
+            "items": [{
+              "when_state_matches": { "scope": ["$ON"], "value": { "equals": "yes" } },
+              "value": [ $override ]
+            }]
+          }
+        }
+    """
+
+    /** Attaches [view] at [BOX] square, which loads its image, and lays it out. */
+    private fun render(view: View): View {
+        activity.setContentView(view, LayoutParams(BOX, BOX))
+        shadowOf(Looper.getMainLooper()).idle()
+        relayout(view)
+        return view
+    }
+
+    private fun relayout(view: View) {
+        view.measure(
+            View.MeasureSpec.makeMeasureSpec(BOX, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(BOX, View.MeasureSpec.EXACTLY)
+        )
+        view.layout(0, 0, BOX, BOX)
+    }
+
+    private fun View.pixel(x: Int, y: Int): Int {
+        shadowOf(Looper.getMainLooper()).idle()
+        relayout(this)
+        val bitmap = Bitmap.createBitmap(BOX, BOX, Bitmap.Config.ARGB_8888)
+        draw(Canvas(bitmap))
+        return bitmap.getPixel(x, y)
+    }
+
+    /** A state whose layout scope holds [entry], which is what an override matches against. */
+    private fun stateWhere(entry: Pair<String, String>): ThomasState = ThomasState(
+        layout = State.Layout(identifier = "test-layout").apply {
+            state = mapOf(entry.first to JsonValue.wrap(entry.second))
+        },
+        form = null,
+        pager = null,
+        video = null,
+        asyncView = null,
+        capabilities = ThomasCapabilities.NONE
+    )
+
+    private object SolidRedImageLoader : ImageLoader {
+        override fun load(context: Context, imageView: ImageView, imageRequestOptions: ImageRequestOptions) {
+            val bitmap = Bitmap.createBitmap(10, 10, Bitmap.Config.ARGB_8888)
+            bitmap.eraseColor(Color.RED)
+            imageView.setImageDrawable(BitmapDrawable(context.resources, bitmap))
+            imageRequestOptions.callback?.onImageLoaded(true)
+        }
+    }
+
+    private companion object {
+        private const val BOX = 100
+        private const val CENTER = BOX / 2
+
+        /** Inside the box, outside a centred half-size shape. */
+        private const val CORNER = 5
+        private const val ON = "on"
+        private const val BLUE = "#0000FF"
+        private const val GREEN = "#00FF00"
+
+        private val YELLOW_BACKGROUND = Background(
+            color = ThomasColor.fromJson(
+                JsonValue.parseString("""{ "default": { "type": "hex", "hex": "#FFFF00", "alpha": 1 } }""")
+            ),
+            border = null
+        )
+
+        private const val IMAGE = """
+            { "type": "image_url", "url": "https://example.com/image.png", "media_fit": "center_crop" }
+        """
+
+        /** A blue cross through the centre of the box. */
+        private const val ICON = """
+            {
+              "type": "icon",
+              "icon": {
+                "type": "icon",
+                "icon": "close",
+                "scale": 1,
+                "color": { "default": { "type": "hex", "hex": "#0000FF", "alpha": 1 } }
+              }
+            }
+        """
+
+        private fun rect(hex: String, scale: Double = 1.0) = """
+            {
+              "type": "shape",
+              "shape": {
+                "type": "rectangle",
+                "scale": $scale,
+                "color": { "default": { "type": "hex", "hex": "$hex", "alpha": 1 } }
+              }
+            }
+        """
+    }
+}
