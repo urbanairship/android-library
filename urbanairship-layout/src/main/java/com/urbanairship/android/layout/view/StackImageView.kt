@@ -72,7 +72,7 @@ internal class StackImageView(
             }
 
             override fun setBackground(old: Background?, new: Background) {
-                layers.setBackground(old, new)
+                LayoutUtils.updateBackground(this@StackImageView, old, new)
             }
         }
     }

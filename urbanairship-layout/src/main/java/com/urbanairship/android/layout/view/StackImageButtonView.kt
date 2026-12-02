@@ -84,7 +84,7 @@ internal class StackImageButtonView(
                 LayoutUtils.dismissSoftKeyboard(this@StackImageButtonView)
 
             override fun setBackground(old: Background?, new: Background) {
-                layers.setBackground(old, new)
+                LayoutUtils.updateBackground(this@StackImageButtonView, old, new)
             }
         }
     }
@@ -113,7 +113,7 @@ internal class StackImageButtonView(
         }
     }
 
-    /** Renders its items again now, so the shape is in place for the background laid over it. */
+    /** Renders its items again, so their colors resolve for the new conditions. */
     override fun onEnvironmentConditionsChanged() {
         lastState = null
         updateButton(currentState)

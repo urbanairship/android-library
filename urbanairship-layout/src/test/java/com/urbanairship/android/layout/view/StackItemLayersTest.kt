@@ -18,7 +18,9 @@ import com.urbanairship.android.layout.environment.ViewEnvironment
 import com.urbanairship.android.layout.info.StackImageButtonInfo
 import com.urbanairship.android.layout.info.StackImageViewInfo
 import com.urbanairship.android.layout.info.StackItemInfo
+import com.urbanairship.android.layout.model.Background
 import com.urbanairship.android.layout.model.ModelProperties
+import com.urbanairship.android.layout.property.Color as ThomasColor
 import com.urbanairship.android.layout.model.StackImageButtonModel
 import com.urbanairship.android.layout.model.StackImageViewModel
 import com.urbanairship.android.layout.widget.CropImageButton
@@ -64,12 +66,11 @@ public class StackItemLayersTest {
     }
 
     @Test
-    public fun testPlanKeepsALeadingShapeAndTheLastImageForTheViewItself() {
+    public fun testPlanKeepsTheLastImageForTheViewItself() {
         val plan = StackItemPlan.of(items(GREEN_SHAPE, IMAGE, BLUE_HALF_SHAPE))
 
-        assertTrue(plan.base is StackItemInfo.ShapeItem)
         assertTrue(plan.main is StackItemInfo.ImageItem)
-        assertEquals(0, plan.below.size)
+        assertEquals(1, plan.below.size)
         assertEquals(1, plan.above.size)
     }
 
@@ -78,7 +79,7 @@ public class StackItemLayersTest {
         val plan = StackItemPlan.of(items(GREEN_SHAPE, BLUE_HALF_SHAPE))
 
         assertNull(plan.main)
-        assertEquals(1, plan.below.size)
+        assertEquals(2, plan.below.size)
         assertTrue(plan.above.isEmpty())
     }
 
@@ -132,22 +133,40 @@ public class StackItemLayersTest {
         assertEquals(Color.RED, view.pixel(BOX / 2, BOX / 2))
     }
 
+    @Test
+    public fun testViewDrawsItsLeadingShapeOverItsBackgroundColor() {
+        val view = render(stackImageView(BLUE_HALF_SHAPE, background = YELLOW_BACKGROUND))
+
+        assertEquals(Color.YELLOW, view.pixel(EDGE, EDGE))
+        assertEquals(Color.BLUE, view.pixel(BOX / 2, BOX / 2))
+    }
+
+    @Test
+    public fun testButtonDrawsItsLeadingShapeOverItsBackgroundColor() {
+        val view = render(stackImageButton(BLUE_HALF_SHAPE, background = YELLOW_BACKGROUND))
+
+        assertEquals(Color.YELLOW, view.pixel(EDGE, EDGE))
+        assertEquals(Color.BLUE, view.pixel(BOX / 2, BOX / 2))
+    }
+
     private fun items(vararg items: String): List<StackItemInfo> =
         JsonValue.parseString("[ ${items.joinToString()} ]").requireList().map {
             StackItemInfo.fromJson(it)
         }
 
-    private fun stackImageView(vararg items: String): View {
+    private fun stackImageView(vararg items: String, background: Background? = null): View {
         val info = StackImageViewInfo(
             JsonValue.parseString(
                 """{ "type": "stack_image_view", "identifier": "stack", "items": [ ${items.joinToString()} ] }"""
             ).requireMap()
         )
         val model = StackImageViewModel(info, mockk<ModelEnvironment>(relaxed = true), ModelProperties(pagerPageId = null))
-        return StackImageView(context, model, viewEnvironment, itemProperties = null)
+        return StackImageView(context, model, viewEnvironment, itemProperties = null).also {
+            background?.let { model.listener!!.setBackground(null, it) }
+        }
     }
 
-    private fun stackImageButton(vararg items: String): View {
+    private fun stackImageButton(vararg items: String, background: Background? = null): View {
         val info = StackImageButtonInfo(
             JsonValue.parseString(
                 """
@@ -167,7 +186,9 @@ public class StackItemLayersTest {
             environment = mockk(relaxed = true),
             properties = ModelProperties(pagerPageId = null)
         )
-        return StackImageButtonView(context, model, viewEnvironment, itemProperties = null)
+        return StackImageButtonView(context, model, viewEnvironment, itemProperties = null).also {
+            background?.let { model.listener!!.setBackground(null, it) }
+        }
     }
 
     /** Attaches [view] at [BOX] square, which loads its images, and lays it out. */
@@ -214,6 +235,13 @@ public class StackItemLayersTest {
               }
             }
         """
+
+        private val YELLOW_BACKGROUND = Background(
+            color = ThomasColor.fromJson(
+                JsonValue.parseString("""{ "default": { "type": "hex", "hex": "#FFFF00", "alpha": 1 } }""")
+            ),
+            border = null
+        )
 
         private val GREEN_SHAPE = shape("#00FF00", 1.0)
         private val BLUE_HALF_SHAPE = shape("#0000FF", 0.5)

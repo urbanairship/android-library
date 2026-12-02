@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.view.View
 import androidx.test.core.app.ApplicationProvider
 import com.urbanairship.android.layout.environment.ModelEnvironment
 import com.urbanairship.android.layout.environment.State
@@ -121,9 +122,13 @@ public class StackImageViewOverridesTest {
     }
 
     private fun StackImageView.centerPixel(): Int {
+        measure(
+            View.MeasureSpec.makeMeasureSpec(BOX, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(BOX, View.MeasureSpec.EXACTLY)
+        )
+        layout(0, 0, BOX, BOX)
         val bitmap = Bitmap.createBitmap(BOX, BOX, Bitmap.Config.ARGB_8888)
-        background.setBounds(0, 0, BOX, BOX)
-        background.draw(Canvas(bitmap))
+        draw(Canvas(bitmap))
         return bitmap.getPixel(BOX / 2, BOX / 2)
     }
 
