@@ -40,7 +40,13 @@ internal class CropImageDelegate(view: ImageView) {
             weakView.get()?.invalidate()
         }
 
-    /** Runs [drawContent], the view's own image drawing, scaled by [contentScale] about the view's centre. */
+    /**
+     * Runs [drawContent] scaled by [contentScale] about the view's centre and clipped to that scaled
+     * box, so a cropping fit shows only what it would in a view of that size.
+     *
+     * @param canvas The canvas the view draws on.
+     * @param drawContent The view's own image drawing.
+     */
     fun drawScaled(canvas: Canvas, drawContent: () -> Unit) {
         val view = weakView.get()
         if (view == null || contentScale == 1f) {
@@ -49,6 +55,7 @@ internal class CropImageDelegate(view: ImageView) {
         }
         val saveCount = canvas.save()
         canvas.scale(contentScale, contentScale, view.width / 2f, view.height / 2f)
+        canvas.clipRect(0f, 0f, view.width.toFloat(), view.height.toFloat())
         drawContent()
         canvas.restoreToCount(saveCount)
     }

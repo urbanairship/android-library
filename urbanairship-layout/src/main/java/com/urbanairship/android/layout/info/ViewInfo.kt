@@ -919,7 +919,7 @@ internal class CheckboxInfo(json: JsonMap) : CheckableInfo(json), RecentlyIdenti
     val reportingValue: JsonValue = json.requireField("reporting_value")
 }
 
-/** A view drawn from a stack of [StackItemInfo] layers, whose items and content description state can override. */
+/** A view drawn from a stack of [StackItemInfo] layers; state can override its items and content description. */
 internal interface StackImage : Accessible {
     val items: List<StackItemInfo>
     val viewOverrides: StackImageViewOverrides?
@@ -931,7 +931,6 @@ internal class StackImageViewOverrides(json: JsonMap) {
         ViewPropertyOverride(it, valueParser = { value -> value.list?.map { StackItemInfo.fromJson(it) } })
     }
 
-    // Add content description overrides
     val contentDescription = json.optionalList("content_description")?.map {
         ViewPropertyOverride(it, valueParser = { value -> value.optString() })
     }
@@ -978,7 +977,7 @@ internal sealed interface StackItemInfo {
         val mediaFit: MediaFit,
         val cropPosition: Position,
         val urlSelectors: List<MediaUrlSelector> = emptyList(),
-        /** The fraction of the item's box the image is drawn in, centred. */
+        /** The fraction of the item's box the image is drawn in, centred; always within 0..1. */
         val scale: Float = 1f,
     ) : StackItemInfo {
         fun resolveUrl(environment: SelectorEnvironment): String =
@@ -1005,7 +1004,7 @@ internal sealed interface StackItemInfo {
                         cropPosition = content["position"]?.let(Position::fromJson) ?: Position.CENTER,
                         urlSelectors = content.optionalList("url_selectors")
                             ?.let(MediaUrlSelector::fromJsonList) ?: emptyList(),
-                        scale = content.optionalField("scale") ?: 1f,
+                        scale = content["scale"]?.takeIf { it.isNumber }?.getFloat(1f)?.coerceIn(0f, 1f) ?: 1f,
                     )
                 }
                 else -> throw IllegalArgumentException("Unknown StackItem type: $type")

@@ -50,7 +50,7 @@ public class StackImageScaleTest {
     @Before
     public fun setUp() {
         mockkObject(Airship)
-        every { Airship.imageLoader } returns SolidRedImageLoader
+        every { Airship.imageLoader } returns SolidRedImageLoader(width = 10, height = 10)
     }
 
     @After
@@ -86,6 +86,24 @@ public class StackImageScaleTest {
         val view = render(stackImageButton(imageItem(scale = null)))
 
         assertEquals(Color.RED, view.pixel(INSIDE_BOX_OUTSIDE_HALF, INSIDE_BOX_OUTSIDE_HALF))
+    }
+
+    @Test
+    public fun testStackImageViewClipsACroppedImageToItsScaledBox() {
+        every { Airship.imageLoader } returns SolidRedImageLoader(width = 20, height = 10)
+        val view = render(stackImageView(imageItem(scale = 0.5, mediaFit = "center_crop")))
+
+        assertEquals(Color.TRANSPARENT, view.pixel(INSIDE_BOX_OUTSIDE_HALF, BOX / 2))
+        assertEquals(Color.RED, view.pixel(BOX / 2, BOX / 2))
+    }
+
+    @Test
+    public fun testStackImageButtonClipsACroppedImageToItsScaledBox() {
+        every { Airship.imageLoader } returns SolidRedImageLoader(width = 20, height = 10)
+        val view = render(stackImageButton(imageItem(scale = 0.5)))
+
+        assertEquals(Color.TRANSPARENT, view.pixel(INSIDE_BOX_OUTSIDE_HALF, BOX / 2))
+        assertEquals(Color.RED, view.pixel(BOX / 2, BOX / 2))
     }
 
     private fun stackImageView(item: String): View {
@@ -139,9 +157,9 @@ public class StackImageScaleTest {
         return bitmap.getPixel(x, y)
     }
 
-    private object SolidRedImageLoader : ImageLoader {
+    private class SolidRedImageLoader(private val width: Int, private val height: Int) : ImageLoader {
         override fun load(context: Context, imageView: ImageView, imageRequestOptions: ImageRequestOptions) {
-            val bitmap = Bitmap.createBitmap(10, 10, Bitmap.Config.ARGB_8888)
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
             bitmap.eraseColor(Color.RED)
             imageView.setImageDrawable(BitmapDrawable(context.resources, bitmap))
             imageRequestOptions.callback?.onImageLoaded(true)
@@ -154,11 +172,11 @@ public class StackImageScaleTest {
         /** Inside the item's box but outside the centred half of it. */
         private const val INSIDE_BOX_OUTSIDE_HALF = 10
 
-        private fun imageItem(scale: Double?): String = """
+        private fun imageItem(scale: Double?, mediaFit: String = "fit_crop"): String = """
             {
               "type": "image_url",
               "url": "https://example.com/image.png",
-              "media_fit": "fit_crop"
+              "media_fit": "$mediaFit"
               ${scale?.let { """, "scale": $it""" } ?: ""}
             }
         """

@@ -67,6 +67,23 @@ public class StackImageViewInfoTest {
     }
 
     @Test
+    public fun testImageItemScaleIsClampedToFullSize() {
+        assertEquals(1f, imageItemScale("1.5"))
+        assertEquals(0f, imageItemScale("-0.5"))
+    }
+
+    @Test
+    public fun testImageItemScaleThatIsNotANumberIsFullSize() {
+        assertEquals(1f, imageItemScale("\"half\""))
+    }
+
+    private fun imageItemScale(scale: String): Float = (StackItemInfo.fromJson(
+        JsonValue.parseString(
+            """{ "type": "image_url", "url": "https://example.com/a.png", "media_fit": "center_inside", "scale": $scale }"""
+        )
+    ) as StackItemInfo.ImageItem).scale
+
+    @Test
     public fun testViewOverridesAreOptional() {
         val info = ViewInfo.viewInfoFromJson(
             JsonValue.parseString(
