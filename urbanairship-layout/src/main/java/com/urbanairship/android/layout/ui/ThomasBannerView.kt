@@ -165,9 +165,6 @@ public class ThomasBannerView internal constructor(
         animateIn(frame)
     }
 
-    /** The insets the host last dispatched to the banner, the most a `cascade` edge can hand down. */
-    private var receivedInsets: WindowInsetsCompat? = null
-
     /** The part of the IME the bottom padding last cleared, in pixels. */
     private var clearedKeyboard = 0
 
@@ -215,11 +212,10 @@ public class ThomasBannerView internal constructor(
      * The frame receives insets only from [applyWindowInsets]; letting `ViewGroup` forward them too
      * would hand it every inset whatever its edge's mode.
      *
-     * @param insets the insets the host dispatched to the banner.
+     * @param insets the insets the host dispatched to the banner, used only as the signal to re-apply.
      * @return [insets] unconsumed, so the host's other views still receive them.
      */
     override fun dispatchApplyWindowInsets(insets: WindowInsets): WindowInsets {
-        receivedInsets = WindowInsetsCompat.toWindowInsetsCompat(insets, this)
         applyWindowInsets()
         return insets
     }
@@ -230,8 +226,9 @@ public class ThomasBannerView internal constructor(
      * Only the edges the banner reaches are kept clear: the edge it is anchored to, and both sides
      * of an axis it fills. A full-width bottom banner keeps clear of the bottom, left and right; an
      * `80%`-wide one centred at the bottom keeps clear of the bottom only. A reached edge is padded
-     * by its inset, read from [ViewCompat.getRootWindowInsets] so it doesn't depend on what the host
-     * consumed, when the edge is respected or the region is the safe area. A banner that reaches the
+     * by its inset when the edge is respected or the region is the safe area. Both the padding and
+     * what the frame is handed come from [ViewCompat.getRootWindowInsets], so neither depends on what
+     * the host or its earlier siblings consumed. A banner that reaches the
      * bottom also clears the part of the IME it overlaps whatever that edge's mode, and hands its
      * frame the bottom inset less that part, so content above the keyboard doesn't also clear the
      * navigation bar.
@@ -260,11 +257,8 @@ public class ThomasBannerView internal constructor(
             bottom = maxOf(clear(reached.bottom, respected.bottom, region.bottom), keyboard)
         )
 
-        val received = receivedInsets ?: WindowInsetsCompat.Builder().build()
-        val handed = safeArea.handed(
-            received.safeAreaInsets(), placement.margin.toPhysicalPx(context, isRtl), isRtl
-        )
-        val handedInsets = received.withSafeArea(
+        val handed = safeArea.handed(bars, placement.margin.toPhysicalPx(context, isRtl), isRtl)
+        val handedInsets = insets.withSafeArea(
             Insets.of(handed.left, handed.top, handed.right, maxOf(0, handed.bottom - keyboard))
         )
         bannerFrame?.let { ViewCompat.dispatchApplyWindowInsets(it, handedInsets) }

@@ -431,6 +431,8 @@ public class ThomasBannerSafeAreaTest {
             .setInsets(WindowInsetsCompat.Type.displayCutout(), Insets.of(30, 0, 0, 0))
             .build()
 
+        every { ViewCompat.getRootWindowInsets(any()) } returns received
+
         val respect = banner(""""ignore_safe_area": false""", received)
         assertEquals(0, item(respect).left)
 
@@ -449,21 +451,14 @@ public class ThomasBannerSafeAreaTest {
     }
 
     @Test
-    public fun testCascadeHandsTheSceneOnlyWhatTheBannerReceived() {
-        val received = WindowInsetsCompat.Builder()
-            .setInsets(WindowInsetsCompat.Type.systemBars(), Insets.of(20, 0, 10, 34))
-            .build()
-        val banner = banner(""""ignore_safe_area": true""", received)
+    @Config(sdk = [28, 34])
+    public fun testCascadeHandsTheSceneTheWindowInsetsWhenTheHostsDispatchArrivesConsumed() {
+        every { ViewCompat.getRootWindowInsets(any()) } returns insetsWithCutout(bars, Insets.NONE)
 
-        assertEquals("the host handed the banner no top inset", 0, item(banner).top)
-        assertEquals(20, item(banner).left)
-    }
-
-    @Test
-    public fun testCascadeHandsTheSceneNothingWhenTheInsetsArriveConsumed() {
         val banner = banner(""""ignore_safe_area": true""", WindowInsetsCompat.CONSUMED)
 
-        assertEquals(0, item(banner).top)
+        assertEquals(50, item(banner).top)
+        assertEquals(20, item(banner).left)
     }
 
     @Test
