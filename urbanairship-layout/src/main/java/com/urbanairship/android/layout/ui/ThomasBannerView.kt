@@ -225,13 +225,14 @@ public class ThomasBannerView internal constructor(
      *
      * Only the edges the banner reaches are kept clear: the edge it is anchored to, and both sides
      * of an axis it fills. A full-width bottom banner keeps clear of the bottom, left and right; an
-     * `80%`-wide one centred at the bottom keeps clear of the bottom only. A reached edge is padded
-     * by its inset when the edge is respected or the region is the safe area. Both the padding and
-     * what the frame is handed come from [ViewCompat.getRootWindowInsets], so neither depends on what
-     * the host or its earlier siblings consumed. A banner that reaches the
-     * bottom also clears the part of the IME it overlaps whatever that edge's mode, and hands its
-     * frame the bottom inset less that part, so content above the keyboard doesn't also clear the
-     * navigation bar.
+     * `80%`-wide one centred at the bottom keeps clear of the bottom only. Both the padding and what
+     * the frame is handed come from [ViewCompat.getRootWindowInsets], so neither depends on what the
+     * host or its earlier siblings consumed. A respected, reached edge keeps the frame
+     * `max(inset, margin)` from the window edge, so the margin counts toward the inset; in the
+     * safe-area region the margin is added to the inset instead, as the region's edge is the inset.
+     * A banner that reaches the bottom also clears the part of the IME it overlaps whatever that
+     * edge's mode, and hands its frame the bottom inset less that part, so content above the
+     * keyboard doesn't also clear the navigation bar.
      */
     private fun applyWindowInsets() {
         val insets = ViewCompat.getRootWindowInsets(this) ?: return
@@ -245,19 +246,21 @@ public class ThomasBannerView internal constructor(
         val reached = PlacementSafeArea.reachedEdges(placement.size, placement.position.asPosition())
         val respected = safeArea.modes.respectedOf(bars, isRtl)
         val region = safeArea.regionOffset(bars)
-        fun clear(isReached: Boolean, respectedInset: Int, regionInset: Int) =
-            if (isReached) maxOf(respectedInset, regionInset) else 0
+        val margin = placement.margin.toPhysicalPx(context, isRtl)
+        // The frame's margin counts toward a respected inset, but sits on top of the region's offset.
+        fun clear(isReached: Boolean, respectedInset: Int, marginPx: Int, regionInset: Int) =
+            if (isReached) maxOf(respectedInset - marginPx, regionInset, 0) else 0
         // The IME counts from the window's bottom, so it covers the navigation bar too.
         val keyboard = if (reached.bottom) keyboardOverlap(ime.bottom) else 0
         clearedKeyboard = keyboard
         updatePadding(
-            left = clear(if (isRtl) reached.end else reached.start, respected.left, region.left),
-            top = clear(reached.top, respected.top, region.top),
-            right = clear(if (isRtl) reached.start else reached.end, respected.right, region.right),
-            bottom = maxOf(clear(reached.bottom, respected.bottom, region.bottom), keyboard)
+            left = clear(if (isRtl) reached.end else reached.start, respected.left, margin.left, region.left),
+            top = clear(reached.top, respected.top, margin.top, region.top),
+            right = clear(if (isRtl) reached.start else reached.end, respected.right, margin.right, region.right),
+            bottom = maxOf(clear(reached.bottom, respected.bottom, margin.bottom, region.bottom), keyboard)
         )
 
-        val handed = safeArea.handed(bars, placement.margin.toPhysicalPx(context, isRtl), isRtl)
+        val handed = safeArea.handed(bars, margin, isRtl)
         val handedInsets = insets.withSafeArea(
             Insets.of(handed.left, handed.top, handed.right, maxOf(0, handed.bottom - keyboard))
         )

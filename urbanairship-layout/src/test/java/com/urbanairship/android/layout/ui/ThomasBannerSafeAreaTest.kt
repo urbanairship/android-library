@@ -294,6 +294,30 @@ public class ThomasBannerSafeAreaTest {
     }
 
     @Test
+    public fun testAMarginCountsTowardARespectedInsetInTheWindow() {
+        val banner = banner(
+            """"safe_area_insets": {"type": "all", "mode": "respect"}, "size_relative_to": {"type": "window"},
+               "margin": {"top": 10, "bottom": 0, "start": 30, "end": 5}"""
+        )
+
+        assertEquals("a margin inside the inset ends at the inset", 50, frame(banner).top)
+        assertEquals("a margin past the inset is the margin alone", 30, frame(banner).left)
+        assertEquals(290, frame(banner).right)
+    }
+
+    @Test
+    public fun testAMarginIsAddedToTheInsetInTheSafeArea() {
+        val banner = banner(
+            """"safe_area_insets": {"type": "all", "mode": "respect"}, "size_relative_to": {"type": "safe_area"},
+               "margin": {"top": 10, "bottom": 0, "start": 30, "end": 5}"""
+        )
+
+        assertEquals(60, frame(banner).top)
+        assertEquals(50, frame(banner).left)
+        assertEquals(285, frame(banner).right)
+    }
+
+    @Test
     public fun testCascadeInTheSafeAreaIsPlacedInsideItAndHandsNothingThere() {
         val banner = banner(""""safe_area_insets": {"type": "per_edge", "top": "cascade", "bottom": "respect", "start": "respect", "end": "respect"}""")
 
