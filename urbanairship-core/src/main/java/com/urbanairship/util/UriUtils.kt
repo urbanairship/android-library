@@ -30,7 +30,7 @@ public object UriUtils {
             .dropLastWhile { it.isEmpty() }
             .forEach { param ->
                 val keyValuePair = param
-                    .split("=".toRegex())
+                    .split("=", limit = 2)
                     .dropLastWhile { it.isEmpty() }
 
                 val name = if (keyValuePair.size >= 1) Uri.decode(keyValuePair[0]) else return@forEach
