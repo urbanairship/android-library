@@ -193,13 +193,26 @@ internal class StackImageButtonView(
         }
     }
 
+    private fun applyFit(item: StackItemInfo.ImageItem) {
+        if (item.mediaFit == MediaFit.FIT_CROP) {
+            button.setParentLayoutParams(layoutParams)
+            button.setImagePosition(item.cropPosition)
+        } else {
+            button.scaleType = item.mediaFit.scaleType
+        }
+    }
+
     /** The URL [createOrUpdateImage] last loaded, so rendering again doesn't reload the same image. */
     private var loadedImageUrl: String? = null
 
     private fun createOrUpdateImage(item: StackItemInfo.ImageItem) {
         button.contentScale = item.scale
         val resolvedUrl = item.resolveUrl(SelectorEnvironment.from(context))
-        if (resolvedUrl == loadedImageUrl) return
+        if (resolvedUrl == loadedImageUrl) {
+            // The same image can come back with a different fit or position.
+            doOnAttach { applyFit(item) }
+            return
+        }
         // An icon left in place would show untinted at the image's scale until the image arrives.
         if (loadedImageUrl == null) button.setImageDrawable(null)
         forgetImage()
@@ -211,14 +224,7 @@ internal class StackImageButtonView(
 
         doOnAttach {
             if (generation != imageGeneration) return@doOnAttach
-            val parentLayoutParams = layoutParams
-
-            if (item.mediaFit == MediaFit.FIT_CROP) {
-                button.setParentLayoutParams(parentLayoutParams)
-                button.setImagePosition(item.cropPosition)
-            } else {
-                button.scaleType = item.mediaFit.scaleType
-            }
+            applyFit(item)
 
             applyImageRippleEffect(button, model.viewInfo.tapEffect, model.viewInfo.border?.radii { dpToPx(context, it) })
 

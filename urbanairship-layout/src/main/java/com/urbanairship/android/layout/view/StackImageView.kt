@@ -162,13 +162,26 @@ internal class StackImageView(
         }
     }
 
+    private fun applyFit(item: StackItemInfo.ImageItem) {
+        if (item.mediaFit == MediaFit.FIT_CROP) {
+            imageView.setParentLayoutParams(layoutParams)
+            imageView.setImagePosition(item.cropPosition)
+        } else {
+            imageView.scaleType = item.mediaFit.scaleType
+        }
+    }
+
     /** The URL [createOrUpdateImage] last loaded, so rendering again doesn't reload the same image. */
     private var loadedImageUrl: String? = null
 
     private fun createOrUpdateImage(item: StackItemInfo.ImageItem) {
         imageView.contentScale = item.scale
         val resolvedUrl = item.resolveUrl(SelectorEnvironment.from(context))
-        if (resolvedUrl == loadedImageUrl) return
+        if (resolvedUrl == loadedImageUrl) {
+            // The same image can come back with a different fit or position.
+            doOnAttach { applyFit(item) }
+            return
+        }
         // An icon left in place would show untinted at the image's scale until the image arrives.
         if (loadedImageUrl == null) imageView.setImageDrawable(null)
         forgetImage()
@@ -180,14 +193,7 @@ internal class StackImageView(
 
         doOnAttach {
             if (generation != imageGeneration) return@doOnAttach
-            val parentLayoutParams = layoutParams
-
-            if (item.mediaFit == MediaFit.FIT_CROP) {
-                imageView.setParentLayoutParams(parentLayoutParams)
-                imageView.setImagePosition(item.cropPosition)
-            } else {
-                imageView.scaleType = item.mediaFit.scaleType
-            }
+            applyFit(item)
 
             if (imageView.parent == null) {
                 addView(imageView, layers.mainIndex)

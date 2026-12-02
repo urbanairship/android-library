@@ -188,6 +188,26 @@ public class StackImageItemsChangeTest {
         assertEquals(before, loads.count)
     }
 
+    @Test
+    public fun testViewRefitsTheSameImageWhenAnOverrideChangesItsFit() {
+        every { Airship.imageLoader } returns WideRedImageLoader
+        val (view, listener) = stackImageView(items = IMAGE, override = IMAGE_CENTER_INSIDE)
+        assertEquals(Color.RED, view.pixel(CENTER, CORNER))
+
+        listener.onStateUpdated(stateWhere(ON to "yes"))
+        assertEquals(Color.TRANSPARENT, view.pixel(CENTER, CORNER))
+    }
+
+    @Test
+    public fun testButtonRefitsTheSameImageWhenAnOverrideChangesItsFit() {
+        every { Airship.imageLoader } returns WideRedImageLoader
+        val (view, listener) = stackImageButton(items = IMAGE, override = IMAGE_CENTER_INSIDE)
+        assertEquals(Color.RED, view.pixel(CENTER, CORNER))
+
+        listener.onStateUpdated(stateWhere(ON to "yes"))
+        assertEquals(Color.TRANSPARENT, view.pixel(CENTER, CORNER))
+    }
+
     private fun stackImageView(items: String, override: String?): Pair<View, BaseModel.Listener> {
         val info = StackImageViewInfo(JsonValue.parseString(json("stack_image_view", items, override)).requireMap())
         val model = StackImageViewModel(info, mockk(relaxed = true), ModelProperties(pagerPageId = null))
@@ -294,6 +314,16 @@ public class StackImageItemsChangeTest {
         }
     }
 
+    /** A red image twice as wide as it is tall, so a fit that letterboxes leaves the top clear. */
+    private object WideRedImageLoader : ImageLoader {
+        override fun load(context: Context, imageView: ImageView, imageRequestOptions: ImageRequestOptions) {
+            val bitmap = Bitmap.createBitmap(20, 10, Bitmap.Config.ARGB_8888)
+            bitmap.eraseColor(Color.RED)
+            imageView.setImageDrawable(BitmapDrawable(context.resources, bitmap))
+            imageRequestOptions.callback?.onImageLoaded(true)
+        }
+    }
+
     private object SolidRedImageLoader : ImageLoader {
         override fun load(context: Context, imageView: ImageView, imageRequestOptions: ImageRequestOptions) {
             val bitmap = Bitmap.createBitmap(10, 10, Bitmap.Config.ARGB_8888)
@@ -322,6 +352,11 @@ public class StackImageItemsChangeTest {
 
         private const val IMAGE = """
             { "type": "image_url", "url": "https://example.com/image.png", "media_fit": "center_crop" }
+        """
+
+        /** [IMAGE] again, letterboxed instead of cropped. */
+        private const val IMAGE_CENTER_INSIDE = """
+            { "type": "image_url", "url": "https://example.com/image.png", "media_fit": "center_inside" }
         """
 
         /** A blue cross through the centre of the box. */
