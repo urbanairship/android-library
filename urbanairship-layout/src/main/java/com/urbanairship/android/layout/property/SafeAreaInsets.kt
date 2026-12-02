@@ -60,7 +60,13 @@ public enum class SafeAreaMode(internal val value: String) {
     IGNORE("ignore");
 
     internal companion object {
-        /** Returns the mode named [value]. */
+        /**
+         * Returns the mode named [value].
+         *
+         * @param value the JSON string naming the mode.
+         * @return the matching mode.
+         * @throws JsonException if [value] isn't a string naming a known mode.
+         */
         @Throws(JsonException::class)
         fun from(value: JsonValue): SafeAreaMode {
             val content = value.requireString()
@@ -95,18 +101,40 @@ public sealed class SafeAreaInsets {
         val extendsUnderAnyEdge: Boolean
             get() = listOf(top, bottom, start, end).any { it != SafeAreaMode.RESPECT }
 
-        /** Returns [insets] kept on the respected edges and zeroed on the others. */
+        /**
+         * Returns [insets] kept on the respected edges and zeroed on the others.
+         *
+         * @param insets the inset on each physical edge.
+         * @param isRtl whether the layout is right-to-left, so [start] is the right edge.
+         * @return [insets] with every edge that isn't `respect` zeroed.
+         */
         internal fun respectedOf(insets: Insets, isRtl: Boolean): Insets =
             keep(insets, isRtl) { it == SafeAreaMode.RESPECT }
 
-        /** Returns [insets] kept on the `cascade` edges and zeroed on the others. */
+        /**
+         * Returns [insets] kept on the `cascade` edges and zeroed on the others.
+         *
+         * @param insets the inset on each physical edge.
+         * @param isRtl whether the layout is right-to-left, so [start] is the right edge.
+         * @return [insets] with every edge that isn't `cascade` zeroed.
+         */
         internal fun cascadedOf(insets: Insets, isRtl: Boolean): Insets =
             keep(insets, isRtl) { it == SafeAreaMode.CASCADE }
 
-        /** Returns the mode of the physical left edge, which is [end] in a right-to-left layout. */
+        /**
+         * Returns the mode of the physical left edge, which is [end] in a right-to-left layout.
+         *
+         * @param isRtl whether the layout is right-to-left.
+         * @return the left edge's mode.
+         */
         internal fun left(isRtl: Boolean): SafeAreaMode = if (isRtl) end else start
 
-        /** Returns the mode of the physical right edge, which is [start] in a right-to-left layout. */
+        /**
+         * Returns the mode of the physical right edge, which is [start] in a right-to-left layout.
+         *
+         * @param isRtl whether the layout is right-to-left.
+         * @return the right edge's mode.
+         */
         internal fun right(isRtl: Boolean): SafeAreaMode = if (isRtl) start else end
 
         private fun keep(insets: Insets, isRtl: Boolean, test: (SafeAreaMode) -> Boolean): Insets = Insets.of(

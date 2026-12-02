@@ -273,7 +273,12 @@ public class ModalActivity : AppCompatActivity() {
         }
     }
 
-    /** True when the window must reach under the system bars: the frame is sized in the window, or an edge extends. */
+    /**
+     * Returns whether the window must reach under the system bars: the frame is sized in the window, or an edge extends.
+     *
+     * @param placement the modal placement shown.
+     * @return true when the window should draw edge-to-edge.
+     */
     private fun drawsEdgeToEdge(placement: ModalPlacement): Boolean =
         placement.safeArea.isWindow || placement.extendsUnderAnyEdge()
 

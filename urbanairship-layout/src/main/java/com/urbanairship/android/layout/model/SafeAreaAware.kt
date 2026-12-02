@@ -25,7 +25,11 @@ import com.urbanairship.json.JsonMap
  * @hide
  */
 internal interface SafeAreaAware {
-    /** True when the frame may extend under any edge's unsafe area. */
+    /**
+     * Returns whether the frame may extend under any edge's unsafe area.
+     *
+     * @return true when at least one edge is `cascade` or `ignore`.
+     */
     fun extendsUnderAnyEdge(): Boolean = safeArea.modes.extendsUnderAnyEdge
 
     /** The region the placement is sized in and each edge's mode. */
