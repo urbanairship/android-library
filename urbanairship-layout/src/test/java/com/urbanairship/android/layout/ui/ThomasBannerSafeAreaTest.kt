@@ -259,29 +259,6 @@ public class ThomasBannerSafeAreaTest {
     }
 
     @Test
-    public fun testCascadeHandsTheSceneOnlyTheEdgesTheBannerReaches() {
-        val banner = banner(""""ignore_safe_area": true""", size = """{"width": "80%", "height": "auto"}""")
-
-        assertEquals("the top it's anchored to is passed on", 50, item(banner).top)
-        assertEquals("a side it doesn't reach isn't", 0, item(banner).left)
-        assertEquals("nor the other", frame(banner).width, item(banner).right)
-    }
-
-    @Test
-    public fun testCascadeHandsAFullWidthTopBannerNoBottomInset() {
-        val handed = mutableListOf<Insets>()
-        val banner = banner(""""ignore_safe_area": true""", dispatchAfterLayout = false)
-        ViewCompat.setOnApplyWindowInsetsListener(frame(banner)) { _, insets ->
-            handed.add(insets.getInsets(WindowInsetsCompat.Type.systemBars()))
-            insets
-        }
-        ViewCompat.dispatchApplyWindowInsets(banner, windowInsets)
-        settle()
-
-        assertEquals(Insets.of(20, 50, 10, 0), handed.last())
-    }
-
-    @Test
     public fun testTheSceneReceivesInsetsOnce() {
         var dispatches = 0
         val banner = banner(""""ignore_safe_area": true""")

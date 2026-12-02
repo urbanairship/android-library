@@ -264,14 +264,8 @@ public class ThomasBannerView internal constructor(
         val handed = safeArea.handed(
             received.safeAreaInsets(), placement.margin.toPhysicalPx(context, isRtl), isRtl
         )
-        // Only edges the banner reaches: a bar it doesn't touch shouldn't push its content in.
         val handedInsets = received.withSafeArea(
-            Insets.of(
-                if (if (isRtl) reached.end else reached.start) handed.left else 0,
-                if (reached.top) handed.top else 0,
-                if (if (isRtl) reached.start else reached.end) handed.right else 0,
-                if (reached.bottom) maxOf(0, handed.bottom - keyboard) else 0
-            )
+            Insets.of(handed.left, handed.top, handed.right, maxOf(0, handed.bottom - keyboard))
         )
         bannerFrame?.let { ViewCompat.dispatchApplyWindowInsets(it, handedInsets) }
     }
