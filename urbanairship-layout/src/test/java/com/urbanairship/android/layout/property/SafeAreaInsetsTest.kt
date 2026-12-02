@@ -105,7 +105,7 @@ public class SafeAreaInsetsTest {
         val safeArea = modal("""$fullscreen, "safe_area_insets": {"type": "auto"}, "size_relative_to": {"type": "window"}""").safeArea
 
         assertEquals(SafeAreaInsets.Edges(CASCADE, CASCADE, CASCADE, CASCADE), safeArea.modes)
-        assertEquals(insets, safeArea.handed(insets, Insets.NONE, isRtl = false, reached = ReachedEdges.EVERY))
+        assertEquals(insets, safeArea.handed(insets, Insets.NONE, isRtl = false))
     }
 
     @Test
@@ -113,7 +113,7 @@ public class SafeAreaInsetsTest {
         val safeArea = modal("""$fullscreen, "safe_area_insets": {"type": "auto"}""").safeArea
 
         assertEquals(SafeAreaInsets.Edges(CASCADE, CASCADE, CASCADE, CASCADE), safeArea.modes)
-        assertEquals(Insets.NONE, safeArea.handed(insets, Insets.NONE, isRtl = false, reached = ReachedEdges.EVERY))
+        assertEquals(Insets.NONE, safeArea.handed(insets, Insets.NONE, isRtl = false))
     }
 
     @Test
@@ -121,7 +121,7 @@ public class SafeAreaInsetsTest {
         val safeArea = modal("""$card, "safe_area_insets": {"type": "auto"}, "size_relative_to": {"type": "window"}""").safeArea
 
         assertEquals(SafeAreaInsets.Edges(), safeArea.modes)
-        assertEquals(Insets.NONE, safeArea.handed(insets, Insets.NONE, isRtl = false, reached = ReachedEdges.EVERY))
+        assertEquals(Insets.NONE, safeArea.handed(insets, Insets.NONE, isRtl = false))
     }
 
     @Test
@@ -130,7 +130,7 @@ public class SafeAreaInsetsTest {
             "safe_area_insets": {"type": "auto"}, "size_relative_to": {"type": "window"}""").safeArea
 
         assertEquals(SafeAreaInsets.Edges(top = CASCADE), safeArea.modes)
-        assertEquals(Insets.of(0, 50, 0, 0), safeArea.handed(insets, Insets.NONE, isRtl = false, reached = ReachedEdges.EVERY))
+        assertEquals(Insets.of(0, 50, 0, 0), safeArea.handed(insets, Insets.NONE, isRtl = false))
     }
 
     @Test
@@ -149,7 +149,7 @@ public class SafeAreaInsetsTest {
             "safe_area_insets": {"type": "auto"}, "size_relative_to": {"type": "window"}""").safeArea
 
         assertEquals(SafeAreaInsets.Edges(bottom = CASCADE), safeArea.modes)
-        assertEquals(Insets.of(0, 0, 0, 34), safeArea.handed(insets, Insets.NONE, isRtl = false, reached = ReachedEdges.EVERY))
+        assertEquals(Insets.of(0, 0, 0, 34), safeArea.handed(insets, Insets.NONE, isRtl = false))
     }
 
     @Test
@@ -158,7 +158,7 @@ public class SafeAreaInsetsTest {
 
         assertEquals(
             Insets.of(0, 30, 10, 34),
-            safeArea.handed(insets, marginPx = Insets.of(25, 20, 0, 0), isRtl = false, reached = ReachedEdges.EVERY)
+            safeArea.handed(insets, marginPx = Insets.of(25, 20, 0, 0), isRtl = false)
         )
     }
 
@@ -169,8 +169,8 @@ public class SafeAreaInsetsTest {
         val inSafeArea = modal("""$fullscreen, "safe_area_insets": {"type": "all", "mode": "cascade"},
             "size_relative_to": {"type": "safe_area"}""").safeArea
 
-        assertEquals(insets, inWindow.handed(insets, marginPx = Insets.of(25, 20, 0, 0), isRtl = false, reached = ReachedEdges.EVERY))
-        assertEquals(Insets.NONE, inSafeArea.handed(insets, marginPx = Insets.NONE, isRtl = false, reached = ReachedEdges.EVERY))
+        assertEquals(insets, inWindow.handed(insets, marginPx = Insets.of(25, 20, 0, 0), isRtl = false))
+        assertEquals(Insets.NONE, inSafeArea.handed(insets, marginPx = Insets.NONE, isRtl = false))
     }
 
     @Test
@@ -193,16 +193,7 @@ public class SafeAreaInsetsTest {
             "position": {"horizontal": "start", "vertical": "center"},
             "safe_area_insets": {"type": "auto"}, "size_relative_to": {"type": "window"}""").safeArea
 
-        assertEquals(Insets.of(20, 0, 0, 0), safeArea.handed(insets, Insets.NONE, isRtl = false, reached = ReachedEdges.EVERY))
-        assertEquals(Insets.of(0, 0, 10, 0), safeArea.handed(insets, Insets.NONE, isRtl = true, reached = ReachedEdges.EVERY))
-    }
-
-    @Test
-    public fun testCascadeHandsNothingOnEdgesAPlacementDoesNotReach() {
-        val placement = modal("""$card, "position": {"horizontal": "center", "vertical": "top"},
-            "safe_area_insets": {"type": "all", "mode": "cascade"}, "size_relative_to": {"type": "window"}""")
-        val reached = PlacementSafeArea.reachedEdges(placement.size, placement.position)
-
-        assertEquals(Insets.of(0, 50, 0, 0), placement.safeArea.handed(insets, Insets.NONE, isRtl = false, reached = reached))
+        assertEquals(Insets.of(20, 0, 0, 0), safeArea.handed(insets, Insets.NONE, isRtl = false))
+        assertEquals(Insets.of(0, 0, 10, 0), safeArea.handed(insets, Insets.NONE, isRtl = true))
     }
 }

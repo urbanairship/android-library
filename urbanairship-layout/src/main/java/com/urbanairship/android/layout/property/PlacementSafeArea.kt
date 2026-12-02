@@ -37,28 +37,24 @@ public data class PlacementSafeArea internal constructor(
     /**
      * Returns what each edge hands the placement's scene.
      *
-     * `respect` and `ignore` hand nothing, and neither does an edge not in [reached]. A reached
-     * `cascade` edge hands the part of the inset the region doesn't already clear,
-     * `max(0, inset - regionOffset)`: the whole inset in the window region, nothing in the safe-area
-     * region. Under `auto` it also subtracts the margin, `max(0, inset - regionOffset - margin)`.
-     * A top, centred `80%`-wide banner that cascades every edge hands only the top.
+     * `respect` and `ignore` hand nothing. `cascade` hands the part of the inset the region doesn't
+     * already clear, `max(0, inset - regionOffset)`: the whole inset in the window region, nothing in
+     * the safe-area region. Under `auto` it also subtracts the margin, `max(0, inset - regionOffset - margin)`.
      *
      * @param received the safe-area insets the placement received.
      * @param marginPx the placement's margin on each physical edge, in pixels; subtracted only under `auto`.
      * @param isRtl whether the placement lays out right-to-left, which decides the side of start and end.
-     * @param reached the edges whose inset can reach the placement's frame.
      * @return the insets on each physical edge.
      */
-    internal fun handed(received: Insets, marginPx: Insets, isRtl: Boolean, reached: ReachedEdges): Insets {
+    internal fun handed(received: Insets, marginPx: Insets, isRtl: Boolean): Insets {
         val cascaded = modes.cascadedOf(received, isRtl)
         val region = regionOffset(received)
         val margin = if (isAuto) marginPx else Insets.NONE
-        fun edge(isReached: Boolean, inset: Int) = if (isReached) inset.coerceAtLeast(0) else 0
         return Insets.of(
-            edge(if (isRtl) reached.end else reached.start, cascaded.left - region.left - margin.left),
-            edge(reached.top, cascaded.top - region.top - margin.top),
-            edge(if (isRtl) reached.start else reached.end, cascaded.right - region.right - margin.right),
-            edge(reached.bottom, cascaded.bottom - region.bottom - margin.bottom)
+            (cascaded.left - region.left - margin.left).coerceAtLeast(0),
+            (cascaded.top - region.top - margin.top).coerceAtLeast(0),
+            (cascaded.right - region.right - margin.right).coerceAtLeast(0),
+            (cascaded.bottom - region.bottom - margin.bottom).coerceAtLeast(0)
         )
     }
 
@@ -140,12 +136,7 @@ public data class PlacementSafeArea internal constructor(
 }
 
 /** Whether a placement reaches each logical edge of its region; see [PlacementSafeArea.reachedEdges]. */
-internal data class ReachedEdges(val top: Boolean, val bottom: Boolean, val start: Boolean, val end: Boolean) {
-    internal companion object {
-        /** Every edge, for a placement whose frame can grow under any bar. */
-        val EVERY = ReachedEdges(top = true, bottom = true, start = true, end = true)
-    }
-}
+internal data class ReachedEdges(val top: Boolean, val bottom: Boolean, val start: Boolean, val end: Boolean)
 
 /**
  * Returns the margin on each physical edge in pixels, with start and end placed by layout direction.

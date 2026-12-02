@@ -262,7 +262,7 @@ public class ThomasBannerView internal constructor(
 
         val received = receivedInsets ?: WindowInsetsCompat.Builder().build()
         val handed = safeArea.handed(
-            received.safeAreaInsets(), placement.margin.toPhysicalPx(context, isRtl), isRtl, reached
+            received.safeAreaInsets(), placement.margin.toPhysicalPx(context, isRtl), isRtl
         )
         val handedInsets = received.withSafeArea(
             Insets.of(handed.left, handed.top, handed.right, maxOf(0, handed.bottom - keyboard))

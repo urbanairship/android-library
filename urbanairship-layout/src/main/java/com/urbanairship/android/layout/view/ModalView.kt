@@ -31,7 +31,6 @@ import com.urbanairship.android.layout.environment.ViewEnvironment
 import com.urbanairship.android.layout.model.AnyModel
 import com.urbanairship.android.layout.property.ModalPlacement
 import com.urbanairship.android.layout.property.PlacementSafeArea
-import com.urbanairship.android.layout.property.ReachedEdges
 import com.urbanairship.android.layout.property.safeAreaInsets
 import com.urbanairship.android.layout.property.withSafeArea
 import com.urbanairship.android.layout.property.toPhysicalPx
@@ -456,8 +455,7 @@ internal fun modalSafeArea(
     val insets = windowInsets.safeAreaInsets()
     val ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime())
     val region = safeArea.regionOffset(insets)
-    // Every edge: a modal's frame can grow under a bar its declared size doesn't reach.
-    val handed = safeArea.handed(insets, marginPx, isRtl, ReachedEdges.EVERY)
+    val handed = safeArea.handed(insets, marginPx, isRtl)
     return ModalSafeArea(
         padding = Insets.of(region.left, region.top, region.right, maxOf(region.bottom, ime.bottom)),
         respected = safeArea.modes.respectedOf(insets, isRtl),
