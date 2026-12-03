@@ -192,6 +192,9 @@ internal class ContainerLayoutView(
             .position(info.position, frameId)
             .size(info.size, frameId)
             .margin(info.margin, frameId)
+        // A plain WRAP_CONTENT ignores its margins, so content taller than the room would run into a respected inset.
+        if (info.size.width.isAuto) constraintBuilder.constraints.constrainedWidth(frameId, true)
+        if (info.size.height.isAuto) constraintBuilder.constraints.constrainedHeight(frameId, true)
 
         frameSafeAreaModes.put(frameId, info.safeAreaModes)
         frameMargins.put(frameId, info.margin ?: Margin.NONE)

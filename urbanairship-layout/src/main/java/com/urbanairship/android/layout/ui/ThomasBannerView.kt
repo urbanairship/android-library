@@ -168,23 +168,29 @@ public class ThomasBannerView internal constructor(
     /** The part of the IME the bottom padding last cleared, in pixels. */
     private var clearedKeyboard = 0
 
+    /** How far above the window's bottom the banner sat when its bottom padding was last set, in pixels. */
+    private var clearedAboveWindowBottom = 0
+
     /**
-     * Re-applies the insets when the part of the IME the banner overlaps changes after a layout.
+     * Re-applies the insets when a layout changes how much of the IME or the window's bottom the banner covers.
      *
      * A banner attached while the IME is up is padded by the whole IME until its first layout tells
      * it how much it overlaps, and nothing else re-applies the insets then. Below API 30 a host in
      * `adjustPan` also pans its window for the IME without dispatching insets, so
      * [dispatchApplyWindowInsets] never sees the keyboard; [ViewCompat.getRootWindowInsets] does,
-     * from the root view's visible insets.
+     * from the root view's visible insets. A host that ends above the window's bottom, such as one
+     * above a bottom navigation bar, is likewise only known once laid out.
      */
-    private val keyboardListener = ViewTreeObserver.OnGlobalLayoutListener {
-        val ime = ViewCompat.getRootWindowInsets(this)?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0
-        if (ime == 0 && clearedKeyboard == 0) return@OnGlobalLayoutListener
-        if (keyboardOverlap(ime) == clearedKeyboard) return@OnGlobalLayoutListener
+    private val bottomEdgeListener = ViewTreeObserver.OnGlobalLayoutListener {
         val placement = shownPlacement
-        if (PlacementSafeArea.reachedEdges(placement.size, placement.position.asPosition()).bottom) {
-            applyWindowInsets()
+        if (!PlacementSafeArea.reachedEdges(placement.size, placement.position.asPosition()).bottom) {
+            return@OnGlobalLayoutListener
         }
+        val ime = ViewCompat.getRootWindowInsets(this)?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0
+        if (keyboardOverlap(ime) == clearedKeyboard && aboveWindowBottom() == clearedAboveWindowBottom) {
+            return@OnGlobalLayoutListener
+        }
+        applyWindowInsets()
     }
 
     /**
@@ -199,11 +205,21 @@ public class ThomasBannerView internal constructor(
      */
     private fun keyboardOverlap(imeBottom: Int): Int {
         if (imeBottom == 0 || !isLaidOut) return imeBottom
+        return maxOf(0, imeBottom - aboveWindowBottom())
+    }
+
+    /**
+     * Returns how far this view's bottom sits above the window's bottom, or 0 before the first layout.
+     *
+     * A slide or drag in the host can move the banner past the window's bottom, so this never goes negative.
+     *
+     * @return the gap in pixels.
+     */
+    private fun aboveWindowBottom(): Int {
+        if (!isLaidOut) return 0
         val location = IntArray(2)
         getLocationInWindow(location)
-        // A slide or drag in the host can move the banner past the window's bottom.
-        val aboveWindowBottom = maxOf(0, rootView.height - (location[1] + height))
-        return maxOf(0, imeBottom - aboveWindowBottom)
+        return maxOf(0, rootView.height - (location[1] + height))
     }
 
     /**
@@ -241,10 +257,14 @@ public class ThomasBannerView internal constructor(
         // The placement the frame was built for, so the padding and the frame's margins always agree.
         val placement = shownPlacement
         val safeArea = placement.safeArea
-        val bars = insets.safeAreaInsets()
         val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
         val isRtl = layoutDirection == View.LAYOUT_DIRECTION_RTL
         val reached = PlacementSafeArea.reachedEdges(placement.size, placement.position.asPosition())
+        // A host that ends above the window's bottom already clears that much of the bottom inset.
+        clearedAboveWindowBottom = if (reached.bottom) aboveWindowBottom() else 0
+        val bars = insets.safeAreaInsets().let {
+            Insets.of(it.left, it.top, it.right, maxOf(0, it.bottom - clearedAboveWindowBottom))
+        }
         val respected = safeArea.modes.respectedOf(bars, isRtl)
         val region = safeArea.regionOffset(bars)
         val margin = placement.margin.toPhysicalPx(context, isRtl)
@@ -274,11 +294,11 @@ public class ThomasBannerView internal constructor(
         // is pending, then request a pass for later changes (rotation, IME).
         applyWindowInsets()
         ViewCompat.requestApplyInsets(this)
-        viewTreeObserver.addOnGlobalLayoutListener(keyboardListener)
+        viewTreeObserver.addOnGlobalLayoutListener(bottomEdgeListener)
     }
 
     override fun onDetachedFromWindow() {
-        viewTreeObserver.removeOnGlobalLayoutListener(keyboardListener)
+        viewTreeObserver.removeOnGlobalLayoutListener(bottomEdgeListener)
         super.onDetachedFromWindow()
     }
 
