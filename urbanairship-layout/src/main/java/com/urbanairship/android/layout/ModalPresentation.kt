@@ -45,6 +45,7 @@ public class ModalPresentation public constructor(
         private const val KEY_PLACEMENT_SELECTORS = "placement_selectors"
         private const val KEY_DEFAULT_PLACEMENT = "default_placement"
         private const val KEY_DISMISS_ON_TOUCH_OUTSIDE = "dismiss_on_touch_outside"
+        private const val KEY_ANDROID = "android"
         private const val KEY_DISABLE_BACK_BUTTON = "disable_back_button"
 
         @JvmStatic
@@ -58,7 +59,8 @@ public class ModalPresentation public constructor(
                     ?.requireList()
                     ?.let(ModalPlacementSelector::fromJsonList),
                 dismissOnTouchOutside = content.opt(KEY_DISMISS_ON_TOUCH_OUTSIDE).getBoolean(false),
-                disableBackButton = content.opt(KEY_DISABLE_BACK_BUTTON).getBoolean(false)
+                disableBackButton = content.opt(KEY_ANDROID).optMap()
+                    .opt(KEY_DISABLE_BACK_BUTTON).getBoolean(false)
             )
         }
     }

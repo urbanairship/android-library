@@ -612,6 +612,23 @@ public class InAppMessageAutomationExecutorTest {
         verify(exactly = 0) { actionRunner.run(any(), any(), Action.Situation.AUTOMATION) }
     }
 
+    /** A drop from a normal dismissal finishes the schedule rather than cancelling it. */
+    @Test
+    public fun testDroppedFinishedDisplayFinishesAndRecordsNothing(): TestResult = runTest {
+        every { displayCoordinator.messageWillDisplay(any()) } just runs
+        every { displayCoordinator.messageFinishedDisplaying(any()) } just runs
+
+        coEvery { displayAdapter.display(any(), any()) } coAnswers { DisplayResult.DROPPED_FINISHED }
+        coEvery { assetManager.clearCache(any()) } just runs
+        coEvery { actionRunner.run(any(), any(), Action.Situation.AUTOMATION) } just runs
+
+        val result = execute()
+
+        assertEquals(ScheduleExecuteResult.FINISHED, result)
+        assertTrue(ledger.recorded.isEmpty())
+        verify(exactly = 0) { actionRunner.run(any(), any(), Action.Situation.AUTOMATION) }
+    }
+
     @Test
     public fun testExecuteCancel(): TestResult = runTest {
         every { displayCoordinator.messageWillDisplay(any()) } just runs

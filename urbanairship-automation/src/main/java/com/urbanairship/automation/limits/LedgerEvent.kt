@@ -92,6 +92,12 @@ internal sealed class LedgerExecutionResult(internal val json: String) : JsonSer
     data object BACKFILL : LedgerExecutionResult("backfill")
 
     /**
+     * The app was torn down while the attempt was still executing, so nothing
+     * else will ever resolve it. Counts toward the limit like [SUCCEEDED].
+     */
+    data object INTERRUPTED : LedgerExecutionResult("interrupted")
+
+    /**
      * A result this SDK version does not recognize, carrying the value it was
      * recorded with so a rewrite round-trips it rather than flattening it to a
      * placeholder. The event counts toward its limit like any other execution,
@@ -111,7 +117,7 @@ internal sealed class LedgerExecutionResult(internal val json: String) : JsonSer
          * null.
          */
         internal val known: List<LedgerExecutionResult> by lazy {
-            listOf(SUCCEEDED, HOLDOUT, VARIANT_CONTROL, VARIANT_MISS, AUDIENCE_MISS, BACKFILL)
+            listOf(SUCCEEDED, HOLDOUT, VARIANT_CONTROL, VARIANT_MISS, AUDIENCE_MISS, BACKFILL, INTERRUPTED)
         }
 
         /**

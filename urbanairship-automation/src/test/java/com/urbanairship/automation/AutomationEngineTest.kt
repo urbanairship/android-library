@@ -615,7 +615,7 @@ public class AutomationEngineTest {
                     sharedIds = listOf("group-1"),
                     triggerId = "trigger-1",
                     variantAudienceId = "iteration-1",
-                    result = LedgerExecutionResult.SUCCEEDED,
+                    result = LedgerExecutionResult.INTERRUPTED,
                     cancel = false,
                     since = executing.scheduleStateChangeDate
                 )

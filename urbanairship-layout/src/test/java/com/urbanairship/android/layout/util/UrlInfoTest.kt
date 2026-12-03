@@ -29,6 +29,41 @@ public class UrlInfoTest {
         })
     }
 
+    /** An image a stack image can switch to on state is prefetched with the one it starts on. */
+    @Test
+    public fun testStackImageOverrideImageUrlsAreExtracted() {
+        for (type in listOf("stack_image_view", "stack_image_button")) {
+            val view = """
+                {
+                  "type": "$type",
+                  "identifier": "stack",
+                  "items": [{ "type": "image_url", "url": "https://example.com/declared.png", "media_fit": "center_inside" }],
+                  "view_overrides": {
+                    "items": [{
+                      "value": [{
+                        "type": "image_url",
+                        "url": "https://example.com/override.png",
+                        "media_fit": "center_inside",
+                        "url_selectors": [{ "url": "https://example.com/override-dark.png", "dark_mode": true }]
+                      }]
+                    }]
+                  }
+                }
+            """
+            val urls = UrlInfo.from(LayoutInfo(JsonValue.parseString(layout(view)).optMap()).view).map { it.url }
+
+            assertEquals(
+                type,
+                listOf(
+                    "https://example.com/declared.png",
+                    "https://example.com/override.png",
+                    "https://example.com/override-dark.png"
+                ),
+                urls
+            )
+        }
+    }
+
     /** Only a plain `video` file is downloaded ahead of time; YouTube and Vimeo are web embeds. */
     @Test
     public fun testOnlyPlainVideoIsPrefetched() {

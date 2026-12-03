@@ -1,6 +1,7 @@
 package com.urbanairship.android.layout.widget
 
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.drawable.Drawable
 import android.util.AttributeSet
 import android.view.ViewGroup
@@ -16,6 +17,17 @@ internal class CropImageButton(
 ) : AppCompatImageButton(context, attrs, defStyleAttr) {
 
     private val delegate = CropImageDelegate(this)
+
+    /** See [CropImageDelegate.contentScale]. */
+    var contentScale: Float
+        get() = delegate.contentScale
+        set(value) {
+            delegate.contentScale = value
+        }
+
+    override fun onDraw(canvas: Canvas) {
+        delegate.drawScaled(canvas) { super.onDraw(canvas) }
+    }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
