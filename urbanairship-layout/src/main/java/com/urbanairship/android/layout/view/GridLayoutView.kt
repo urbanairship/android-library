@@ -627,7 +627,9 @@ internal class GridLayoutView(
         fun measureItem(rowHeight: Int?, floorsAtContent: Boolean = false) {
             val margin = resolveMargins()
             val innerWidth = (cellWidth - margin.left - margin.right).coerceAtLeast(0)
-            val widthSpec = specFor(info.size.width, innerWidth, capsLength = true, capsShare = false)
+            val widthSpec = specFor(
+                info.size.width, innerWidth, margin.left + margin.right, capsLength = true, capsShare = false
+            )
 
             val height = info.size.height
             val aspectRatio = info.size.aspectRatio
@@ -655,6 +657,7 @@ internal class GridLayoutView(
                 }
                 else -> specFor(
                     height, (rowHeight - margin.top - margin.bottom).coerceAtLeast(0),
+                    margin.top + margin.bottom,
                     capsLength = false, capsShare = true,
                     atLeast = if (floorsAtContent) contentHeight else 0
                 )
@@ -665,8 +668,8 @@ internal class GridLayoutView(
         /**
          * Returns the item's declared height in pixels, for a ratio to derive its width from.
          *
-         * A percentage is a share of the row, capped at the whole of it, so it has no value while
-         * the row is still sizing to its items.
+         * A percentage is a share of the row, capped at the whole of it, less the item's margins, so
+         * it has no value while the row is still sizing to its items.
          *
          * @param rowHeight the row's height in pixels, or null while the row is sizing to its items.
          * @param verticalMargins the item's top and bottom margins together, in pixels.
@@ -677,7 +680,7 @@ internal class GridLayoutView(
             return when {
                 height.isAbsolute -> dpToPx(height.getInt())
                 height.isPercent && rowHeight != null ->
-                    (min(height.getFloat(), 1f) * (rowHeight - verticalMargins).coerceAtLeast(0)).roundToInt()
+                    ((min(height.getFloat(), 1f) * rowHeight).roundToInt() - verticalMargins).coerceAtLeast(0)
                 else -> null
             }
         }
@@ -685,10 +688,12 @@ internal class GridLayoutView(
         /**
          * Returns the spec for one axis of the item against [base], the cell less its margins.
          *
-         * A percentage is a share of [base]. As on web, a cell's width caps a fixed width, so an image
+         * A percentage is a share of the cell, [base] and [margins] together, less [margins], as every
+         * percent item is sized. As on web, a cell's width caps a fixed width, so an image
          * fits the cell rather than being cropped by it, while its row caps a share of its height, so
          * a `200%` item is no taller than the row. A `200%` width still spills into the next cell.
          *
+         * @param margins the item's margins on this axis, in pixels.
          * @param capsLength whether a fixed length stops at [base].
          * @param capsShare whether a share over 100% stops at the whole of [base].
          * @param atLeast the least a share comes to, itself held to [base] under [capsShare].
@@ -696,6 +701,7 @@ internal class GridLayoutView(
         private fun specFor(
             dimension: Size.Dimension,
             base: Int,
+            margins: Int,
             capsLength: Boolean,
             capsShare: Boolean,
             atLeast: Int = 0
@@ -703,7 +709,7 @@ internal class GridLayoutView(
             when (dimension.type) {
                 Size.DimensionType.PERCENT -> {
                     val share = if (capsShare) min(dimension.getFloat(), 1f) else dimension.getFloat()
-                    val length = max((share * base).roundToInt(), atLeast)
+                    val length = max((share * (base + margins)).roundToInt() - margins, atLeast).coerceAtLeast(0)
                     exactly(if (capsShare) min(length, base) else length)
                 }
                 Size.DimensionType.ABSOLUTE -> dpToPx(dimension.getInt()).let {

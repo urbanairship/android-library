@@ -308,6 +308,16 @@ public class ConstraintSetBuilder private constructor(
             Size.DimensionType.AUTO -> windowDimPx.toDouble()
         }
 
+    // ConstraintSet reads a length of 0 as MATCH_CONSTRAINT, which would fill the parent, so a share
+    // the margins use up is held to one pixel; a minimum still lifts it.
+    private fun constrainShareWidth(@IdRes viewId: Int, px: Int) {
+        constraints.constrainWidth(viewId, px.coerceAtLeast(1))
+    }
+
+    private fun constrainShareHeight(@IdRes viewId: Int, px: Int) {
+        constraints.constrainHeight(viewId, px.coerceAtLeast(1))
+    }
+
     public fun width(size: Size?, @IdRes viewId: Int): ConstraintSetBuilder {
         return width(size, false, viewId)
     }
@@ -324,6 +334,11 @@ public class ConstraintSetBuilder private constructor(
             return this
         }
 
+        // A percentage, bound included, covers the space the frame occupies, margins included.
+        val widthMarginsPx = margin?.let {
+            ResourceUtils.dpToPx(context, it.start + it.end).toInt()
+        } ?: 0
+
         if (size is ConstrainedSize) {
             size.minWidth?.let { minWidth ->
                 when (minWidth.type) {
@@ -331,8 +346,10 @@ public class ConstraintSetBuilder private constructor(
                         val minPixelsWidth =
                             minWidth.getFloat() * ResourceUtils.getWindowWidthPixels(
                                 context, ignoreSafeArea, windowView
-                            )
-                        constraints.constrainMinWidth(viewId, minPixelsWidth.toInt())
+                            ) - widthMarginsPx
+                        constraints.constrainMinWidth(
+                            viewId, minPixelsWidth.toInt().coerceAtLeast(0)
+                        )
                     }
 
                     ConstrainedDimensionType.ABSOLUTE -> constraints.constrainMinWidth(
@@ -347,8 +364,10 @@ public class ConstraintSetBuilder private constructor(
                         val maxPixelsWidth =
                             maxWidth.getFloat() * ResourceUtils.getWindowWidthPixels(
                                 context, ignoreSafeArea, windowView
-                            )
-                        constraints.constrainMaxWidth(viewId, maxPixelsWidth.toInt())
+                            ) - widthMarginsPx
+                        constraints.constrainMaxWidth(
+                            viewId, maxPixelsWidth.toInt().coerceAtLeast(0)
+                        )
                     }
 
                     ConstrainedDimensionType.ABSOLUTE -> constraints.constrainMaxWidth(
@@ -370,14 +389,8 @@ public class ConstraintSetBuilder private constructor(
                 // A percentage covers the space the frame occupies, margins included, as percent
                 // items are sized. ConstraintLayout's own percent sizes the frame and lays the
                 // margins outside it, so 75% with margins took about 83% of the window.
-                val marginPx = margin?.let {
-                    ResourceUtils.dpToPx(context, it.start + it.end).toInt()
-                } ?: 0
                 val base = ResourceUtils.getWindowWidthPixels(context, ignoreSafeArea, windowView)
-                constraints.constrainWidth(
-                    viewId,
-                    (base * width.getFloat() - marginPx).toInt().coerceAtLeast(0)
-                )
+                constrainShareWidth(viewId, (base * width.getFloat() - widthMarginsPx).toInt())
             }
 
             Size.DimensionType.ABSOLUTE -> constraints.constrainWidth(
@@ -404,6 +417,11 @@ public class ConstraintSetBuilder private constructor(
             return this
         }
 
+        // A percentage, bound included, covers the space the frame occupies, margins included.
+        val heightMarginsPx = margin?.let {
+            ResourceUtils.dpToPx(context, it.top + it.bottom).toInt()
+        } ?: 0
+
         if (size is ConstrainedSize) {
             size.minHeight?.let { minHeight ->
                 when (minHeight.type) {
@@ -411,8 +429,10 @@ public class ConstraintSetBuilder private constructor(
                         val minPixelsHeight =
                             minHeight.getFloat() * ResourceUtils.getWindowHeightPixels(
                                 context, ignoreSafeArea, windowView
-                            )
-                        constraints.constrainMinHeight(viewId, minPixelsHeight.toInt())
+                            ) - heightMarginsPx
+                        constraints.constrainMinHeight(
+                            viewId, minPixelsHeight.toInt().coerceAtLeast(0)
+                        )
                     }
 
                     ConstrainedDimensionType.ABSOLUTE -> constraints.constrainMinHeight(
@@ -427,8 +447,10 @@ public class ConstraintSetBuilder private constructor(
                         val maxPixelsHeight =
                             maxHeight.getFloat() * ResourceUtils.getWindowHeightPixels(
                                 context, ignoreSafeArea, windowView
-                            )
-                        constraints.constrainMaxHeight(viewId, maxPixelsHeight.toInt())
+                            ) - heightMarginsPx
+                        constraints.constrainMaxHeight(
+                            viewId, maxPixelsHeight.toInt().coerceAtLeast(0)
+                        )
                     }
 
                     ConstrainedDimensionType.ABSOLUTE -> constraints.constrainMaxHeight(
@@ -450,14 +472,8 @@ public class ConstraintSetBuilder private constructor(
                 // A percentage covers the space the frame occupies, margins included, as percent
                 // items are sized. ConstraintLayout's own percent sizes the frame and lays the
                 // margins outside it, so 75% with margins took about 83% of the window.
-                val marginPx = margin?.let {
-                    ResourceUtils.dpToPx(context, it.top + it.bottom).toInt()
-                } ?: 0
                 val base = ResourceUtils.getWindowHeightPixels(context, ignoreSafeArea, windowView)
-                constraints.constrainHeight(
-                    viewId,
-                    (base * height.getFloat() - marginPx).toInt().coerceAtLeast(0)
-                )
+                constrainShareHeight(viewId, (base * height.getFloat() - heightMarginsPx).toInt())
             }
 
             Size.DimensionType.ABSOLUTE -> constraints.constrainHeight(

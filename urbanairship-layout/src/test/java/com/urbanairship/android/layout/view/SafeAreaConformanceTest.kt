@@ -185,6 +185,30 @@ public class SafeAreaConformanceTest {
     }
 
     @Test
+    public fun testAPercentageMinimumLeavesOutTheMargins() {
+        checkModal(
+            "M14", """"size": {"width": "100%", "height": "10%", "min_height": "50%"}, $CENTRE, $IN_WINDOW, ${all("ignore")}, ${margin(top = 20, bottom = 20)}""",
+            rect(0, 220, 400, 360), Insets.NONE
+        )
+    }
+
+    @Test
+    public fun testAPercentageMaximumLeavesOutTheMargins() {
+        checkModal(
+            "M15", """"size": {"width": "100%", "height": 300, "max_height": "25%"}, $CENTRE, $IN_WINDOW, ${all("ignore")}, ${margin(top = 20, bottom = 20)}""",
+            rect(0, 320, 400, 160), Insets.NONE
+        )
+    }
+
+    @Test
+    public fun testAPercentageMinimumWidthLeavesOutTheMargins() {
+        checkModal(
+            "M16", """"size": {"width": "10%", "height": 200, "min_width": "50%"}, $CENTRE, $IN_WINDOW, ${all("ignore")}, ${margin(start = 30, end = 10)}""",
+            rect(130, 300, 160, 200), Insets.NONE
+        )
+    }
+
+    @Test
     public fun testAutoOnABottomSheetHandsTheEdgesItReaches() {
         val view = container(item(height = "200", safeArea = """{"type": "all", "mode": "ignore"}"""))
         checkModal(
@@ -459,12 +483,48 @@ public class SafeAreaConformanceTest {
         assertTrue("K9: the input ${input.box()} is above the keyboard", input.bottom <= PORTRAIT.height - 300)
     }
 
+    // Percentages and margins inside each kind of parent, in a window that hands nothing
+
+    @Test
+    public fun testAContainerItemTakesItsMarginsOutOfItsShareOnBothAxes() {
+        checkEmptyViews("I7", """{"type": "container", "items": [{"position": {"horizontal": "center", "vertical": "center"}, "size": {"width": "50%", "height": "50%"}, "margin": {"top": 10, "bottom": 10, "start": 20, "end": 10}, "view": {"type": "empty_view", "background_color": {"default": {"type": "hex", "hex": "#0000FF", "alpha": 1}}}}]}""", rect(120, 210, 170, 380))
+    }
+
+    @Test
+    public fun testTwo50LinearItemsWithMarginsFillTheirRowExactly() {
+        checkEmptyViews("I8", """{"type": "linear_layout", "direction": "horizontal", "items": [{"size": {"width": "50%", "height": "100%"}, "margin": {"start": 10, "end": 10}, "view": {"type": "empty_view", "background_color": {"default": {"type": "hex", "hex": "#FF0000", "alpha": 1}}}}, {"size": {"width": "50%", "height": "100%"}, "margin": {"start": 10, "end": 10}, "view": {"type": "empty_view", "background_color": {"default": {"type": "hex", "hex": "#0000FF", "alpha": 1}}}}]}""", rect(10, 0, 180, 800), rect(210, 0, 180, 800))
+    }
+
+    @Test
+    public fun testAGridItemTakesItsMarginsOutOfItsShareOfTheCell() {
+        checkEmptyViews("I9", """{"type": "container", "items": [{"position": {"horizontal": "start", "vertical": "top"}, "size": {"width": "100%", "height": "auto"}, "view": {"type": "grid_layout", "identifier": "grid", "config": {"columns": {"type": "fixed", "count": 2}}, "items": [{"size": {"width": "100%", "height": 40}, "margin": {"start": 20, "end": 20}, "view": {"type": "empty_view", "background_color": {"default": {"type": "hex", "hex": "#FF0000", "alpha": 1}}}}, {"size": {"width": "50%", "height": 40}, "margin": {"start": 20, "end": 20}, "view": {"type": "empty_view", "background_color": {"default": {"type": "hex", "hex": "#0000FF", "alpha": 1}}}}]}}]}""", rect(20, 0, 160, 40), rect(270, 0, 60, 40))
+    }
+
+
+
+    @Test
+    public fun testAContainerItemsPercentageHeightLeavesOutItsTopAndBottomMargins() {
+        checkEmptyViews("I12", """{"type": "container", "items": [{"position": {"horizontal": "center", "vertical": "center"}, "size": {"width": "100%", "height": "50%"}, "margin": {"top": 30, "bottom": 10}, "view": {"type": "empty_view", "background_color": {"default": {"type": "hex", "hex": "#0000FF", "alpha": 1}}}}]}""", rect(0, 230, 400, 360))
+    }
+
     // Harness
 
     private fun checkModal(id: String, placement: String, frame: Rect, handed: Insets, view: String = DEFAULT_VIEW) {
         val (host, modal, actualHanded) = modal(modalScene(placement, view), insets(window))
         val measured = Measured(rectIn(host, modal.frameView), actualHanded, itemOffset(host, modal.frameView, modal))
         assertCase(id, frame, handed, measured)
+    }
+
+    /**
+     * Asserts that the scene's empty views, in the order the scene declares them, land on [expected].
+     *
+     * The modal fills the window and hands nothing down, so only sizes and margins place them.
+     */
+    private fun checkEmptyViews(id: String, view: String, vararg expected: Rect) {
+        val (host, modal, _) = modal(modalScene(BARE, view), insets(window))
+        val views = modal.descendants().filterIsInstance<EmptyView>().map { rectIn(host, it) }.toList()
+        report(id, views.joinToString(" ") { "view=${it.box()}" })
+        assertEquals(id, expected.map { it.box() }, views.map { it.box() })
     }
 
     private fun checkItems(id: String, placement: String, view: String, vararg expected: Rect) {
@@ -706,6 +766,7 @@ public class SafeAreaConformanceTest {
         const val CENTRE = """"position": {"horizontal": "center", "vertical": "center"}"""
         const val BOTTOM_CENTRE = """"position": {"horizontal": "center", "vertical": "bottom"}"""
         const val IN_WINDOW = """"size_relative_to": {"type": "window"}"""
+        const val BARE = """$FULL, $CENTRE, $IN_WINDOW, "safe_area_insets": {"type": "all", "mode": "ignore"}"""
         const val IN_SAFE_AREA = """"size_relative_to": {"type": "safe_area"}"""
         const val AUTO = """"safe_area_insets": {"type": "auto"}"""
         const val RESPECT = """{"type": "all", "mode": "respect"}"""
