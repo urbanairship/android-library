@@ -144,7 +144,7 @@ internal object LayoutUtils {
 
         // The fill as the background, and the stroke as the foreground, over the video.
         applyBackgrounds(view, baseBackground, borderDrawable(context, border, backgroundColor, withStroke = false))
-        view.foreground = borderDrawable(context, border, null, withStroke = true)
+        view.foreground = borderDrawable(context, border, null, withStroke = true, withFill = false)
 
         border.strokeWidth?.let { addPadding(view, dpToPx(context, it)) }
     }
@@ -193,13 +193,15 @@ internal object LayoutUtils {
      * @param border the view's border.
      * @param backgroundColor the fill, or null for none.
      * @param withStroke false to leave the stroke out, for a view that draws it over its content itself.
+     * @param withFill false to leave the fill out, so a stroke drawn over content doesn't tint it when disabled.
      * @return the drawable.
      */
     private fun borderDrawable(
         context: Context,
         border: Border,
         backgroundColor: Color?,
-        withStroke: Boolean
+        withStroke: Boolean,
+        withFill: Boolean = true
     ): Drawable {
         @ColorInt val fillColor = backgroundColor?.resolve(context) ?: Color.TRANSPARENT
         val strokeColors = border.strokeColor?.takeIf { withStroke }?.resolve(context)?.let { strokeColor ->
@@ -211,10 +213,14 @@ internal object LayoutUtils {
         return BorderDrawable(
             outerRadii = border.radii { dpToPx(context, it).toFloat() },
             strokePx = border.strokeWidth?.let { dpToPx(context, it) } ?: 0,
-            fillColors = ColorStateListBuilder()
-                .add(generateDisabledColor(fillColor), -AndroidR.attr.state_enabled)
-                .add(fillColor)
-                .build(),
+            fillColors = if (withFill) {
+                ColorStateListBuilder()
+                    .add(generateDisabledColor(fillColor), -AndroidR.attr.state_enabled)
+                    .add(fillColor)
+                    .build()
+            } else {
+                null
+            },
             strokeColors = strokeColors
         )
     }
