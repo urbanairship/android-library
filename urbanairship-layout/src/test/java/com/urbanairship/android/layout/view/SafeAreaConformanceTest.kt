@@ -476,6 +476,15 @@ public class SafeAreaConformanceTest {
 
     @Test
     @Config(sdk = [28, 34])
+    public fun testAutoHandsTheBottomInsetBackWhenTheKeyboardHides() {
+        checkBanner(
+            "K11", """$IN_WINDOW, $AUTO""", "bottom", rect(0, 700, 400, 100), Insets.of(20, 0, 10, 34), INPUT,
+            ime = 300, path = KeyboardPath.SHOWN_THEN_HIDDEN
+        )
+    }
+
+    @Test
+    @Config(sdk = [28, 34])
     public fun testABottomBannerAttachedOverTheKeyboardSitsAboveItOnceLaidOut() {
         checkBanner(
             "K8", """"ignore_safe_area": false""", "bottom", rect(20, 400, 370, 100), Insets.NONE, INPUT,
