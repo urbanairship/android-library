@@ -181,6 +181,30 @@ public class LinearLayoutScrollShrinkTest {
         assertEquals(FOOTER, wrapper.height)
     }
 
+    @Test
+    public fun aButtonHoldingAListOfAVerticalScrollShrinksInABoundedColumn() {
+        val scroll = scroll("vertical", width = "100%", height = "auto", content = fixed("100%", "$CONTENT"))
+            .replaceFirst("{", """{"accessibility_role": {"type": "list_item"}, """)
+        val button = """
+            {"type": "button_layout", "identifier": "button",
+             "view": {"type": "linear_layout", "direction": "vertical", "accessibility_role": {"type": "list_view"},
+                      "items": [$scroll]}}
+        """.trimIndent()
+        val stack = build(
+            direction = "vertical",
+            items = listOf(
+                wrapped(button),
+                fixed(width = "100%", height = "$FOOTER")
+            )
+        )
+
+        measureAndLayout(stack, exactly(WIDTH), atMost(BOUND))
+
+        val (wrapper, footer) = stackChildren(stack)
+        assertEquals(BOUND - FOOTER, wrapper.height)
+        assertEquals(BOUND, footer.bottom)
+    }
+
     private fun grid(item: String): String = """
         {"type": "grid_layout", "identifier": "grid",
          "config": {"columns": {"type": "fixed", "count": 1}},
