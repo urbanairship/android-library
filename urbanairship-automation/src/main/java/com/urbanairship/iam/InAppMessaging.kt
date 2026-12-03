@@ -9,7 +9,15 @@ import com.urbanairship.iam.adapter.CustomDisplayAdapter
 import com.urbanairship.iam.adapter.CustomDisplayAdapterType
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.launch
 
 /**
  * In-app messaging
@@ -66,6 +74,38 @@ public interface InAppMessagingInterface {
      * and a collector that falls behind drops the oldest events.
      */
     public val messageDisplayedEvents: Flow<InAppMessageDisplayedEvent>
+        get() = emptyFlow()
+
+    /**
+     * Adds a listener called on the main thread for each [messageDisplayedEvents] event.
+     *
+     * For callers that cannot collect a [Flow], such as Java. Adding the same listener twice has
+     * no effect.
+     *
+     * @param listener The listener.
+     */
+    public fun addMessageDisplayedListener(listener: MessageDisplayedListener) {}
+
+    /**
+     * Removes a listener added with [addMessageDisplayedListener].
+     *
+     * @param listener The listener.
+     */
+    public fun removeMessageDisplayedListener(listener: MessageDisplayedListener) {}
+
+    /**
+     * Listener for in-app messages that become visible on screen.
+     */
+    public fun interface MessageDisplayedListener {
+
+        /**
+         * Called each time an in-app message becomes visible on screen.
+         *
+         * @param event The displayed message.
+         */
+        @MainThread
+        public fun onMessageDisplayed(event: InAppMessageDisplayedEvent)
+    }
 
     /**
      * Sets a factory block for a custom display adapter.
@@ -89,8 +129,29 @@ public interface InAppMessagingInterface {
 internal class InAppMessaging(
     private val executor: InAppMessageAutomationExecutor,
     private val preparer: InAppMessageAutomationPreparer,
-    override val messageDisplayedEvents: Flow<InAppMessageDisplayedEvent>
+    override val messageDisplayedEvents: Flow<InAppMessageDisplayedEvent>,
+    listenerDispatcher: CoroutineDispatcher = Dispatchers.Main
 ) : InAppMessagingInterface {
+
+    private val listenerScope = CoroutineScope(listenerDispatcher + SupervisorJob())
+    private val listenerJobs = mutableMapOf<InAppMessagingInterface.MessageDisplayedListener, Job>()
+
+    override fun addMessageDisplayedListener(listener: InAppMessagingInterface.MessageDisplayedListener) {
+        synchronized(listenerJobs) {
+            if (listenerJobs.containsKey(listener)) return
+            // Undispatched so the subscription exists before this returns; a display right after
+            // adding is not missed.
+            listenerJobs[listener] = listenerScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                messageDisplayedEvents.collect { listener.onMessageDisplayed(it) }
+            }
+        }
+    }
+
+    override fun removeMessageDisplayedListener(listener: InAppMessagingInterface.MessageDisplayedListener) {
+        synchronized(listenerJobs) {
+            listenerJobs.remove(listener)?.cancel()
+        }
+    }
 
     override var displayInterval: Duration
         get() { return preparer.displayInterval }

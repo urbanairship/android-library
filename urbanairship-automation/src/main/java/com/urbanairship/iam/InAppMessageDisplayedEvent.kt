@@ -7,18 +7,20 @@ import com.urbanairship.json.JsonValue
 /**
  * An in-app message that became visible on screen.
  *
- * Emitted each time the message is shown, not once per display: a banner or Scene that returns
- * after the app is foregrounded, or an embedded view that scrolls back on screen, emits again.
- * Holdouts never emit, since nothing is shown.
+ * Emitted every time the message becomes visible, for any reason, not once per display, so it
+ * does not count impressions. Holdouts never emit, since nothing is shown.
  */
-public class InAppMessageDisplayedEvent(
+public class InAppMessageDisplayedEvent internal constructor(
     /**
      * The schedule ID.
      */
     public val scheduleId: String,
 
     /**
-     * The displayed message. Its custom key-value pairs are in [InAppMessage.extras].
+     * The message as scheduled. Its custom key-value pairs are in [InAppMessage.extras].
+     *
+     * Its display content is from before [InAppMessageContentExtender] runs, so it may differ
+     * from what was rendered.
      */
     public val message: InAppMessage,
 

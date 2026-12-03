@@ -121,9 +121,8 @@ class SampleAutopilot : Autopilot() {
             Airship.inAppAutomation.inAppMessaging.messageDisplayedEvents.collect { event ->
                 Log.i(
                     TAG,
-                    "In-app message displayed: ${event.scheduleId} " +
-                            "Name : ${event.message.name}" +
-                            "extras: ${event.message.extras} campaigns: ${event.campaigns}"
+                    "In-app message displayed: ${event.scheduleId}, name: ${event.message.name}, " +
+                            "extras: ${event.message.extras}, campaigns: ${event.campaigns}"
                 )
             }
         }

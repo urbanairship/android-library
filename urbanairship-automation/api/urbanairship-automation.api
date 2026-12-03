@@ -411,7 +411,6 @@ public abstract interface class com/urbanairship/iam/InAppMessageDisplayDelegate
 }
 
 public final class com/urbanairship/iam/InAppMessageDisplayedEvent {
-	public fun <init> (Ljava/lang/String;Lcom/urbanairship/iam/InAppMessage;Lcom/urbanairship/json/JsonValue;)V
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getCampaigns ()Lcom/urbanairship/json/JsonValue;
 	public final fun getMessage ()Lcom/urbanairship/iam/InAppMessage;
@@ -426,13 +425,15 @@ public final class com/urbanairship/iam/InAppMessagePreview {
 }
 
 public abstract interface class com/urbanairship/iam/InAppMessagingInterface {
+	public fun addMessageDisplayedListener (Lcom/urbanairship/iam/InAppMessagingInterface$MessageDisplayedListener;)V
 	public abstract fun getDisplayDelegate ()Lcom/urbanairship/iam/InAppMessageDisplayDelegate;
 	public abstract synthetic fun getDisplayInterval-UwyO8pc ()J
 	public fun getDisplayIntervalSeconds ()J
 	public abstract fun getMessageContentExtender ()Lcom/urbanairship/iam/InAppMessageContentExtender;
-	public abstract fun getMessageDisplayedEvents ()Lkotlinx/coroutines/flow/Flow;
+	public fun getMessageDisplayedEvents ()Lkotlinx/coroutines/flow/Flow;
 	public abstract fun getOnCheckSuppression ()Lkotlin/jvm/functions/Function3;
 	public abstract fun notifyDisplayConditionsChanged ()V
+	public fun removeMessageDisplayedListener (Lcom/urbanairship/iam/InAppMessagingInterface$MessageDisplayedListener;)V
 	public abstract fun setAdapterFactoryBlock (Lcom/urbanairship/iam/adapter/CustomDisplayAdapterType;Lkotlin/jvm/functions/Function3;)V
 	public abstract fun setDisplayDelegate (Lcom/urbanairship/iam/InAppMessageDisplayDelegate;)V
 	public abstract synthetic fun setDisplayInterval-LRDsOJo (J)V
@@ -442,8 +443,15 @@ public abstract interface class com/urbanairship/iam/InAppMessagingInterface {
 }
 
 public final class com/urbanairship/iam/InAppMessagingInterface$DefaultImpls {
+	public static fun addMessageDisplayedListener (Lcom/urbanairship/iam/InAppMessagingInterface;Lcom/urbanairship/iam/InAppMessagingInterface$MessageDisplayedListener;)V
 	public static fun getDisplayIntervalSeconds (Lcom/urbanairship/iam/InAppMessagingInterface;)J
+	public static fun getMessageDisplayedEvents (Lcom/urbanairship/iam/InAppMessagingInterface;)Lkotlinx/coroutines/flow/Flow;
+	public static fun removeMessageDisplayedListener (Lcom/urbanairship/iam/InAppMessagingInterface;Lcom/urbanairship/iam/InAppMessagingInterface$MessageDisplayedListener;)V
 	public static fun setDisplayIntervalSeconds (Lcom/urbanairship/iam/InAppMessagingInterface;J)V
+}
+
+public abstract interface class com/urbanairship/iam/InAppMessagingInterface$MessageDisplayedListener {
+	public abstract fun onMessageDisplayed (Lcom/urbanairship/iam/InAppMessageDisplayedEvent;)V
 }
 
 public abstract class com/urbanairship/iam/SuppressionResult {
