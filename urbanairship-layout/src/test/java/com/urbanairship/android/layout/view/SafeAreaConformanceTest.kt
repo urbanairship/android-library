@@ -204,9 +204,11 @@ public class SafeAreaConformanceTest {
         val bar = rectIn(host, modal.descendants().filterIsInstance<LinearLayoutView>().first().let { it.getChildAt(it.childCount - 1) })
         report("M12", "frame=${frame.box()} handed=${handed.box()} bar=${bar.box()}")
 
-        assertTrue("M12: the frame stops at the status bar, ${frame.box()}", frame.top >= TALL.bars.top)
-        assertTrue("M12: the bar sits inside the frame, bar ${bar.box()} frame ${frame.box()}", frame.contains(bar))
-        assertTrue("M12: the bar clears the home indicator, ${bar.box()}", bar.bottom <= TALL.height - TALL.bars.bottom)
+        assertEquals(
+            "M12",
+            "frame=${rect(0, 62, 402, 812).box()} bar=${rect(0, 808, 402, 32).box()} handed=${Insets.of(0, 0, 0, 34).box()}",
+            "frame=${frame.box()} bar=${bar.box()} handed=${handed.box()}"
+        )
     }
 
     @Test

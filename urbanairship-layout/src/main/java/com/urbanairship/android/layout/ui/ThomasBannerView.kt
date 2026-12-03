@@ -14,6 +14,7 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.ViewTreeObserver
 import android.view.WindowInsets
+import android.view.inputmethod.InputMethodManager
 import androidx.annotation.RestrictTo
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.MATCH_CONSTRAINT
@@ -244,9 +245,9 @@ public class ThomasBannerView internal constructor(
      * `80%`-wide one centred at the bottom keeps clear of the bottom only. A respected, reached edge
      * keeps the frame `max(inset, margin)` from the window edge; in the safe-area region the margin
      * is added to the inset instead. A negative margin never pulls the frame into a respected inset.
-     * Both the padding and
-     * what the frame is handed come from [ViewCompat.getRootWindowInsets], so neither depends on what
-     * the host or its earlier siblings consumed. A banner that reaches the
+     *
+     * Both the padding and what the frame is handed come from [ViewCompat.getRootWindowInsets], so
+     * neither depends on what the host or its earlier siblings consumed. A banner that reaches the
      * bottom also clears the part of the IME it overlaps whatever that edge's mode, and hands its
      * frame the bottom inset less that part, so content above the keyboard doesn't also clear the
      * navigation bar.
@@ -299,7 +300,21 @@ public class ThomasBannerView internal constructor(
 
     override fun onDetachedFromWindow() {
         viewTreeObserver.removeOnGlobalLayoutListener(bottomEdgeListener)
+        hideKeyboardLeftWithoutAnEditor()
         super.onDetachedFromWindow()
+    }
+
+    /**
+     * Hides the IME unless a text editor outside the banner still holds focus.
+     *
+     * Removing the banner clears the focus of any input inside it, but the IME it raised stays up
+     * over the host with nothing to type into. An editor in the host that kept focus owns the IME,
+     * so it is left alone.
+     */
+    private fun hideKeyboardLeftWithoutAnEditor() {
+        if (rootView.findFocus()?.onCheckIsTextEditor() == true) return
+        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return
+        imm.hideSoftInputFromWindow(windowToken, 0)
     }
 
     /** Runs the enter transition on the [frame] via the [TransitionFactory]. */
