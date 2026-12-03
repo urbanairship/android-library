@@ -7,17 +7,14 @@ import com.urbanairship.json.optionalList
 import com.urbanairship.json.requireField
 
 public data class Shadow(
-    val androidShadow: ElevationShadow?,
-    val boxShadow: BoxShadow? = null
+    val boxShadow: BoxShadow?
 ) {
 
     public companion object {
         @Throws(JsonException::class)
         public fun fromJson(json: JsonValue): Shadow {
-            val map = json.requireMap()
             return Shadow(
-                androidShadow = map["android_shadow"]?.let { ElevationShadow.fromJson(it) },
-                boxShadow = map["box_shadow"]?.let { BoxShadow.fromJson(it) }
+                boxShadow = json.requireMap()["box_shadow"]?.let { BoxShadow.fromJson(it) }
             )
         }
 
@@ -35,21 +32,6 @@ public data class Shadow(
                 ?.map(ShadowSelector::fromJson)
                 ?.firstOrNull { it.platform == null || it.platform == Platform.ANDROID }
                 ?.shadow
-        }
-    }
-
-    public data class ElevationShadow(
-        val color: Color, val elevation: Float
-    ) {
-        public companion object {
-            @Throws(JsonException::class)
-            public fun fromJson(json: JsonValue): ElevationShadow {
-                val map = json.requireMap()
-                return ElevationShadow(
-                    color = Color.fromJson(map.requireField("color")),
-                    elevation = map.requireField("elevation")
-                )
-            }
         }
     }
 

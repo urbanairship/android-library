@@ -41,8 +41,9 @@ public class BannerPlacementTest {
                   {
                     "platform": "android",
                     "shadow": {
-                      "android_shadow": {
-                        "elevation": 8,
+                      "box_shadow": {
+                        "radius": 0,
+                        "blur_radius": 8,
                         "color": {
                           "default": {
                             "type": "hex",
@@ -70,9 +71,9 @@ public class BannerPlacementTest {
         assertEquals(250.milliseconds, transition?.enter?.duration)
         assertEquals(500.milliseconds, transition?.exit?.duration)
 
-        val shadow = placement.shadow?.androidShadow
+        val shadow = placement.shadow?.boxShadow
         assertNotNull(shadow)
-        assertEquals(8f, requireNotNull(shadow).elevation)
+        assertEquals(8f, requireNotNull(shadow).blurRadius)
     }
 
     @Test
@@ -194,8 +195,9 @@ public class BannerPlacementTest {
                 {
                   "platform": "ios",
                   "shadow": {
-                    "android_shadow": {
-                      "elevation": 8,
+                    "box_shadow": {
+                      "radius": 0,
+                      "blur_radius": 8,
                       "color": { "default": { "type": "hex", "hex": "#000000", "alpha": 0.4 } }
                     }
                   }
@@ -219,8 +221,9 @@ public class BannerPlacementTest {
               "selectors": [
                 {
                   "shadow": {
-                    "android_shadow": {
-                      "elevation": 4,
+                    "box_shadow": {
+                      "radius": 0,
+                      "blur_radius": 4,
                       "color": { "default": { "type": "hex", "hex": "#000000", "alpha": 0.4 } }
                     }
                   }
@@ -232,7 +235,7 @@ public class BannerPlacementTest {
 
         val placement = BannerPlacement.fromJson(json)
 
-        assertEquals(4f, placement.shadow?.androidShadow?.elevation)
+        assertEquals(4f, placement.shadow?.boxShadow?.blurRadius)
     }
 
     @Test
@@ -245,16 +248,18 @@ public class BannerPlacementTest {
                 {
                   "platform": "ios",
                   "shadow": {
-                    "android_shadow": {
-                      "elevation": 2,
+                    "box_shadow": {
+                      "radius": 0,
+                      "blur_radius": 2,
                       "color": { "default": { "type": "hex", "hex": "#000000", "alpha": 0.4 } }
                     }
                   }
                 },
                 {
                   "shadow": {
-                    "android_shadow": {
-                      "elevation": 4,
+                    "box_shadow": {
+                      "radius": 0,
+                      "blur_radius": 4,
                       "color": { "default": { "type": "hex", "hex": "#000000", "alpha": 0.4 } }
                     }
                   }
@@ -262,8 +267,9 @@ public class BannerPlacementTest {
                 {
                   "platform": "android",
                   "shadow": {
-                    "android_shadow": {
-                      "elevation": 8,
+                    "box_shadow": {
+                      "radius": 0,
+                      "blur_radius": 8,
                       "color": { "default": { "type": "hex", "hex": "#000000", "alpha": 0.4 } }
                     }
                   }
@@ -276,7 +282,7 @@ public class BannerPlacementTest {
         val placement = BannerPlacement.fromJson(json)
 
         // The iOS selector is skipped, and the first usable selector wins over later matches.
-        assertEquals(4f, placement.shadow?.androidShadow?.elevation)
+        assertEquals(4f, placement.shadow?.boxShadow?.blurRadius)
     }
 
     @Test

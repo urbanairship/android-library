@@ -9,6 +9,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.view.View
+import android.view.ViewTreeObserver
 import androidx.annotation.ColorInt
 import androidx.annotation.MainThread
 import com.urbanairship.android.layout.R
@@ -103,6 +104,35 @@ internal object BoxShadowPainter {
                 ?.draw(canvas, x, y, target.width, target.height, alpha)
             target = (target as? ShadowPassThrough)?.shadowContent ?: return
         }
+    }
+
+    /**
+     * Redraws [view]'s shadow each frame an animation moves or fades the view, as a transition
+     * does; [apply] only follows layout, and a translation or alpha change alone doesn't redraw
+     * the container.
+     *
+     * @param view The view whose container draws its shadow.
+     */
+    @MainThread
+    fun followAnimations(view: View) {
+        var drawnX = view.translationX
+        var drawnY = view.translationY
+        var drawnAlpha = view.alpha
+        val onPreDraw = ViewTreeObserver.OnPreDrawListener {
+            if (view.translationX != drawnX || view.translationY != drawnY || view.alpha != drawnAlpha) {
+                drawnX = view.translationX
+                drawnY = view.translationY
+                drawnAlpha = view.alpha
+                invalidateHost(view)
+            }
+            true
+        }
+        // Registered only while attached, so a frame that's replaced stops being watched.
+        view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = v.viewTreeObserver.addOnPreDrawListener(onPreDraw)
+            override fun onViewDetachedFromWindow(v: View) = v.viewTreeObserver.removeOnPreDrawListener(onPreDraw)
+        })
+        if (view.isAttachedToWindow) view.viewTreeObserver.addOnPreDrawListener(onPreDraw)
     }
 
     private val invalidateOnLayout =
