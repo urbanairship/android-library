@@ -121,7 +121,7 @@ internal class DropdownInputView(
             }
 
             override fun setBackground(old: Background?, new: Background) {
-                LayoutUtils.updateBackground(this@DropdownInputView, old, new, fillInsideStroke = true)
+                LayoutUtils.updateBackground(this@DropdownInputView, old, new)
                 setTag(
                     R.id.ua_border_radii,
                     new.border?.radii { LayoutUtils.dpToPx(context, it).toFloat() }

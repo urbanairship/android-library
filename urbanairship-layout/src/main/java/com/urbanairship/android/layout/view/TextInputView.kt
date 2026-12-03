@@ -99,7 +99,7 @@ internal class TextInputView(
             }
 
             override fun setBackground(old: Background?, new: Background) {
-                LayoutUtils.updateBackground(this@TextInputView, old, new, fillInsideStroke = true)
+                LayoutUtils.updateBackground(this@TextInputView, old, new)
                 setTag(
                     R.id.ua_border_radii,
                     new.border?.radii { LayoutUtils.dpToPx(context, it).toFloat() }
