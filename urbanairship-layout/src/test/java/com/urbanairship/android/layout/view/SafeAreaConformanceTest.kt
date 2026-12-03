@@ -333,6 +333,24 @@ public class SafeAreaConformanceTest {
     }
 
     @Test
+    public fun testACentredModalCentresBetweenUnequalMargins() {
+        checkModal(
+            "M13", """"size": {"width": "80%", "height": 200}, $CENTRE, $IN_WINDOW, ${all("ignore")}, $START_MARGIN""",
+            rect(70, 300, 290, 200), Insets.NONE
+        )
+    }
+
+    @Test
+    public fun testACentredBannerCentresBetweenUnequalMargins() {
+        checkBanner("B12", """$IN_WINDOW, $AUTO, $START_MARGIN""", "top", rect(70, 0, 290, 100), Insets.of(0, 50, 0, 0), width = "80%")
+    }
+
+    @Test
+    public fun testACentredBannerCentresBetweenUnequalMarginsRightToLeft() {
+        checkBanner("B13", """$IN_WINDOW, $AUTO, $START_MARGIN""", "top", rect(40, 0, 290, 100), Insets.of(0, 50, 0, 0), width = "80%", rtl = true)
+    }
+
+    @Test
     @Config(qualifiers = LANDSCAPE_QUALIFIERS)
     public fun testTheBooleanFalseKeepsABottomBannerClearOfTheCutout() {
         window = LANDSCAPE
@@ -692,6 +710,7 @@ public class SafeAreaConformanceTest {
         const val AUTO = """"safe_area_insets": {"type": "auto"}"""
         const val RESPECT = """{"type": "all", "mode": "respect"}"""
         const val SIDE_MARGINS = """"margin": {"top": 10, "bottom": 0, "start": 30, "end": 5}"""
+        const val START_MARGIN = """"margin": {"top": 0, "bottom": 0, "start": 30, "end": 0}"""
         const val HANDS_EVERY_INSET = """$FULL, $CENTRE, "ignore_safe_area": true"""
 
         const val DEFAULT_VIEW = """{"type": "container", "items": [{"position": {"horizontal": "center", "vertical": "center"},
