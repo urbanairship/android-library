@@ -8,10 +8,12 @@ import android.content.Context
 import android.graphics.Canvas
 import android.util.SparseArray
 import android.util.SparseBooleanArray
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.widget.FrameLayout
+import androidx.annotation.VisibleForTesting
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
@@ -80,6 +82,12 @@ internal class ContainerLayoutView(
     // the item rather than the frame: the frame's params are ours to rewrite during measurement,
     // while the declaration never changes.
     private val itemDeclarations = mutableListOf<Pair<Size, View>>()
+    // Frames of the items holding a focusable control, in drawing order, when there's more than one item.
+    private val focusRoutedFrames = mutableListOf<ViewGroup>()
+
+    /** Whether arrow keys are routed between overlapping items. */
+    @VisibleForTesting
+    internal var routesFocus = true
 
     // Never touched by measure/layout above -- see `BackgroundsPainter`.
     private val backgroundsPainter = BackgroundsPainter(context, viewEnvironment) {
@@ -143,6 +151,9 @@ internal class ContainerLayoutView(
         )
     }
 
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+        super.dispatchKeyEvent(event) || (routesFocus && routeContainerFocus(event, focusRoutedFrames))
+
     override fun dispatchDraw(canvas: Canvas) {
         // Children stop inside the stroke, so a rounded one isn't painted over at the corners.
         drawInsideStroke(canvas) {
@@ -181,6 +192,7 @@ internal class ContainerLayoutView(
         }
 
         addView(frame)
+        if (model.items.size > 1 && item.info.info.containsFocusableControl) focusRoutedFrames.add(frame)
 
         val info = item.info
         constraintBuilder

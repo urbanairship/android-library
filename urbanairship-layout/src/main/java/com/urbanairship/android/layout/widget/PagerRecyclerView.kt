@@ -511,7 +511,13 @@ internal class PagerRecyclerView(
             if (isInternalScrollInProgress()) {
                 return false
             }
-            return super.requestChildRectangleOnScreen(parent, child, rect, immediate, focusedChildVisible)
+            // RecyclerView offsets a focused view's rect by that view's own scroll, so a field with
+            // scrolled text asks for a rect partly or wholly off its page.
+            val onPage = Rect(rect)
+            if (!onPage.intersect(0, 0, child.width, child.height)) {
+                return false
+            }
+            return super.requestChildRectangleOnScreen(parent, child, onPage, immediate, focusedChildVisible)
         }
 
         // Pages only change through the pager model, so directional focus never lays out and
