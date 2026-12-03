@@ -210,12 +210,18 @@ public class SafeAreaConformanceTest {
 
     @Test
     public fun testAHuggingFrameHandsItsContentTheMinimumLessTheMargins() {
-        val placement = """"size": {"width": "100%", "height": "auto", "min_height": "50%"}, $CENTRE, $IN_WINDOW, ${all("ignore")}, ${margin(top = 20, bottom = 20)}"""
-        val (host, modal, _) = modal(modalScene(placement, BLUE_FILL), insets(window))
-        val frame = rectIn(host, modal.frameView)
-        val blue = rectIn(host, modal.descendants().filterIsInstance<ContainerLayoutView>().elementAt(1))
-        report("M17", "frame=${frame.box()} view=${blue.box()}")
-        assertEquals("M17", "frame=${rect(0, 220, 400, 360).box()} view=${rect(0, 220, 400, 360).box()}", "frame=${frame.box()} view=${blue.box()}")
+        checkFilledFrame(
+            "M17", """"size": {"width": "100%", "height": "auto", "min_height": "50%"}, $CENTRE, $IN_WINDOW, ${all("ignore")}, ${margin(top = 20, bottom = 20)}""",
+            rect(0, 220, 400, 360)
+        )
+    }
+
+    @Test
+    public fun testAPercentageMaximumOnAnExactWidthHandsItsContentTheWholeFrame() {
+        checkFilledFrame(
+            "M20", """"size": {"width": "100%", "height": "auto", "max_width": "50%"}, $CENTRE, $IN_WINDOW, ${all("ignore")}, ${margin(start = 20, end = 20)}""",
+            rect(120, 350, 160, 100)
+        )
     }
 
     @Test
@@ -558,6 +564,15 @@ public class SafeAreaConformanceTest {
         val (host, modal, actualHanded) = modal(modalScene(placement, view), insets(window))
         val measured = Measured(rectIn(host, modal.frameView), actualHanded, itemOffset(host, modal.frameView, modal))
         assertCase(id, frame, handed, measured)
+    }
+
+    /** Asserts that a modal placed with [placement] lands on [frame] and that its [BLUE_FILL] content fills it. */
+    private fun checkFilledFrame(id: String, placement: String, frame: Rect) {
+        val (host, modal, _) = modal(modalScene(placement, BLUE_FILL), insets(window))
+        val actual = rectIn(host, modal.frameView)
+        val blue = rectIn(host, modal.descendants().filterIsInstance<ContainerLayoutView>().elementAt(1))
+        report(id, "frame=${actual.box()} view=${blue.box()}")
+        assertEquals(id, "frame=${frame.box()} view=${frame.box()}", "frame=${actual.box()} view=${blue.box()}")
     }
 
     /**

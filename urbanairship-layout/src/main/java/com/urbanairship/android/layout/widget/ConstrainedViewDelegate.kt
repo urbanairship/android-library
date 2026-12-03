@@ -99,11 +99,12 @@ public class ConstrainedViewDelegate internal constructor(
     }
 
     /**
-     * Returns [measuredMaxSize] held between [min] and [max].
+     * Returns [measuredMaxSize] held between [min] and [max], or the spec's length if it is exact.
      *
-     * A percentage bound is a share of the spec, and the frame's own [margins] come out of that share
-     * where the parent offered its room: `min_height: 50%` with 20 above and below in an 800 parent is
-     * 360. An exact spec is the view's own length, its margins already out.
+     * An exact spec is the frame the parent already resolved, bounds included, so bounding it again
+     * would shrink the content inside the frame: `max_width: 50%` would take half of the half. A
+     * percentage bound on an offered spec is a share of it with the frame's own [margins] out:
+     * `min_height: 50%` with 20 above and below in an 800 parent is 360.
      *
      * @param min the lower bound, if any.
      * @param max the upper bound, if any.
@@ -117,25 +118,21 @@ public class ConstrainedViewDelegate internal constructor(
     ): Int {
         val view = weakView.get() ?: return measuredMaxSize
         val specSize = MeasureSpec.getSize(measureSpec)
-        val isExact = MeasureSpec.getMode(measureSpec) == MeasureSpec.EXACTLY
-        val outsideSpec = if (isExact) 0 else margins
+        if (MeasureSpec.getMode(measureSpec) == MeasureSpec.EXACTLY) return specSize
 
         var constrainedDimension = measuredMaxSize
         if (min != null) {
             val minSize = when (min.type) {
-                ConstrainedDimensionType.PERCENT -> if (specSize > 0) share(specSize, min, outsideSpec) else Int.MIN_VALUE
+                ConstrainedDimensionType.PERCENT -> if (specSize > 0) share(specSize, min, margins) else Int.MIN_VALUE
                 ConstrainedDimensionType.ABSOLUTE -> dpToPx(view.context, min.getInt()).toInt()
             }
-
-            // An exact size the parent already resolved wins over the minimum, or the content outgrows the view.
-            val reachableMin = if (isExact) minOf(minSize, specSize) else minSize
-            if (constrainedDimension < reachableMin) {
-                constrainedDimension = reachableMin
+            if (constrainedDimension < minSize) {
+                constrainedDimension = minSize
             }
         }
         if (max != null) {
             val maxSize = when (max.type) {
-                ConstrainedDimensionType.PERCENT -> if (specSize > 0) share(specSize, max, outsideSpec) else Int.MAX_VALUE
+                ConstrainedDimensionType.PERCENT -> if (specSize > 0) share(specSize, max, margins) else Int.MAX_VALUE
                 ConstrainedDimensionType.ABSOLUTE -> dpToPx(view.context, max.getInt()).toInt()
             }
 
