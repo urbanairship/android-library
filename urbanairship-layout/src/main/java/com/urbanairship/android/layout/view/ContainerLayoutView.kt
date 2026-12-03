@@ -753,12 +753,13 @@ internal class ContainerLayoutView(
     private fun holdMargins(frameId: Int, respected: Insets) {
         val size = frameSizes[frameId] ?: return
         val margin = frameMargins[frameId] ?: Margin.NONE
-        val across = margin.start + margin.end + respected.left + respected.right
-        val down = margin.top + margin.bottom + respected.top + respected.bottom
+        val px = { dp: Int -> ResourceUtils.dpToPx(context, dp).toInt() }
+        val across = px(margin.start + margin.end) + respected.left + respected.right
+        val down = px(margin.top + margin.bottom) + respected.top + respected.bottom
         val content = (findViewById<ViewGroup>(frameId)?.getChildAt(0) as? ShrinkableView)
         val shrinks = { horizontal: Boolean -> content?.isShrinkable(horizontal) == true }
-        constraintBuilder.constraints.constrainedWidth(frameId, size.width.isAuto && across != 0 && shrinks(true))
-        constraintBuilder.constraints.constrainedHeight(frameId, size.height.isAuto && down != 0 && shrinks(false))
+        constraintBuilder.constraints.constrainedWidth(frameId, size.width.isAuto && across > 0 && shrinks(true))
+        constraintBuilder.constraints.constrainedHeight(frameId, size.height.isAuto && down > 0 && shrinks(false))
     }
 
     /** The frame carrying one item's declared size. See [ItemWrapper]. */

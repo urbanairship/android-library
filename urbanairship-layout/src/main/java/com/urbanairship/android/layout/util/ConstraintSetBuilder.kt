@@ -365,8 +365,9 @@ public class ConstraintSetBuilder private constructor(
                             maxWidth.getFloat() * ResourceUtils.getWindowWidthPixels(
                                 context, ignoreSafeArea, windowView
                             ) - widthMarginsPx
+                        // ConstraintLayout reads a max of 0 as no max at all.
                         constraints.constrainMaxWidth(
-                            viewId, maxPixelsWidth.toInt().coerceAtLeast(0)
+                            viewId, maxPixelsWidth.toInt().coerceAtLeast(1)
                         )
                     }
 
@@ -448,8 +449,9 @@ public class ConstraintSetBuilder private constructor(
                             maxHeight.getFloat() * ResourceUtils.getWindowHeightPixels(
                                 context, ignoreSafeArea, windowView
                             ) - heightMarginsPx
+                        // ConstraintLayout reads a max of 0 as no max at all.
                         constraints.constrainMaxHeight(
-                            viewId, maxPixelsHeight.toInt().coerceAtLeast(0)
+                            viewId, maxPixelsHeight.toInt().coerceAtLeast(1)
                         )
                     }
 

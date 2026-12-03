@@ -101,8 +101,9 @@ public class ConstrainedViewDelegate internal constructor(
     /**
      * Returns [measuredMaxSize] held between [min] and [max].
      *
-     * A percentage bound is a share of the spec, the parent's length, and the frame's own [margins]
-     * come out of that share: `min_height: 50%` with 20 above and below in an 800 parent is 360.
+     * A percentage bound is a share of the spec, and the frame's own [margins] come out of that share
+     * where the parent offered its room: `min_height: 50%` with 20 above and below in an 800 parent is
+     * 360. An exact spec is the view's own length, its margins already out.
      *
      * @param min the lower bound, if any.
      * @param max the upper bound, if any.
@@ -117,11 +118,12 @@ public class ConstrainedViewDelegate internal constructor(
         val view = weakView.get() ?: return measuredMaxSize
         val specSize = MeasureSpec.getSize(measureSpec)
         val isExact = MeasureSpec.getMode(measureSpec) == MeasureSpec.EXACTLY
+        val outsideSpec = if (isExact) 0 else margins
 
         var constrainedDimension = measuredMaxSize
         if (min != null) {
             val minSize = when (min.type) {
-                ConstrainedDimensionType.PERCENT -> if (specSize > 0) share(specSize, min, margins) else Int.MIN_VALUE
+                ConstrainedDimensionType.PERCENT -> if (specSize > 0) share(specSize, min, outsideSpec) else Int.MIN_VALUE
                 ConstrainedDimensionType.ABSOLUTE -> dpToPx(view.context, min.getInt()).toInt()
             }
 
@@ -133,7 +135,7 @@ public class ConstrainedViewDelegate internal constructor(
         }
         if (max != null) {
             val maxSize = when (max.type) {
-                ConstrainedDimensionType.PERCENT -> if (specSize > 0) share(specSize, max, margins) else Int.MAX_VALUE
+                ConstrainedDimensionType.PERCENT -> if (specSize > 0) share(specSize, max, outsideSpec) else Int.MAX_VALUE
                 ConstrainedDimensionType.ABSOLUTE -> dpToPx(view.context, max.getInt()).toInt()
             }
 

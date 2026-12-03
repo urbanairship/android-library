@@ -628,7 +628,7 @@ internal class GridLayoutView(
             val margin = resolveMargins()
             val innerWidth = (cellWidth - margin.left - margin.right).coerceAtLeast(0)
             val widthSpec = specFor(
-                info.size.width, innerWidth, margin.left + margin.right, capsLength = true, capsShare = false
+                info.size.width, cellWidth, margin.left + margin.right, capsLength = true, capsShare = false
             )
 
             val height = info.size.height
@@ -656,8 +656,7 @@ internal class GridLayoutView(
                     else -> unspecified()
                 }
                 else -> specFor(
-                    height, (rowHeight - margin.top - margin.bottom).coerceAtLeast(0),
-                    margin.top + margin.bottom,
+                    height, rowHeight, margin.top + margin.bottom,
                     capsLength = false, capsShare = true,
                     atLeast = if (floorsAtContent) contentHeight else 0
                 )
@@ -688,28 +687,30 @@ internal class GridLayoutView(
         /**
          * Returns the spec for one axis of the item against [base], the cell less its margins.
          *
-         * A percentage is a share of the cell, [base] and [margins] together, less [margins], as every
+         * A percentage is a share of the [whole] cell less [margins], as every
          * percent item is sized. As on web, a cell's width caps a fixed width, so an image
          * fits the cell rather than being cropped by it, while its row caps a share of its height, so
          * a `200%` item is no taller than the row. A `200%` width still spills into the next cell.
          *
+         * @param whole the cell's length on this axis, in pixels.
          * @param margins the item's margins on this axis, in pixels.
-         * @param capsLength whether a fixed length stops at [base].
-         * @param capsShare whether a share over 100% stops at the whole of [base].
-         * @param atLeast the least a share comes to, itself held to [base] under [capsShare].
+         * @param capsLength whether a fixed length stops at the room inside the margins.
+         * @param capsShare whether a share over 100% stops at the room inside the margins.
+         * @param atLeast the least a share comes to, itself held to that room under [capsShare].
          */
         private fun specFor(
             dimension: Size.Dimension,
-            base: Int,
+            whole: Int,
             margins: Int,
             capsLength: Boolean,
             capsShare: Boolean,
             atLeast: Int = 0
-        ): Int =
-            when (dimension.type) {
+        ): Int {
+            val base = (whole - margins).coerceAtLeast(0)
+            return when (dimension.type) {
                 Size.DimensionType.PERCENT -> {
                     val share = if (capsShare) min(dimension.getFloat(), 1f) else dimension.getFloat()
-                    val length = max((share * (base + margins)).roundToInt() - margins, atLeast).coerceAtLeast(0)
+                    val length = max((share * whole).roundToInt() - margins, atLeast).coerceAtLeast(0)
                     exactly(if (capsShare) min(length, base) else length)
                 }
                 Size.DimensionType.ABSOLUTE -> dpToPx(dimension.getInt()).let {
@@ -717,6 +718,7 @@ internal class GridLayoutView(
                 }
                 Size.DimensionType.AUTO -> MeasureSpec.makeMeasureSpec(base, MeasureSpec.AT_MOST)
             }
+        }
 
         private fun resolveMargins(): Rect {
             val margin = info.margin

@@ -227,6 +227,14 @@ public class SafeAreaConformanceTest {
     }
 
     @Test
+    public fun testAPercentageMaximumOnAnExactWidthLeavesOutTheMarginsOnce() {
+        checkModal(
+            "M19", """"size": {"width": "90%", "height": "auto", "max_width": "100%"}, $CENTRE, $IN_WINDOW, ${all("ignore")}, ${margin(start = 20, end = 20)}""",
+            rect(40, 350, 320, 100), Insets.NONE, BLUE_FILL
+        )
+    }
+
+    @Test
     public fun testAutoOnABottomSheetHandsTheEdgesItReaches() {
         val view = container(item(height = "200", safeArea = """{"type": "all", "mode": "ignore"}"""))
         checkModal(
