@@ -73,18 +73,41 @@ internal object FakeImageLoader : ImageLoader {
 
             canvas.save()
             canvas.translate(bounds.left.toFloat(), bounds.top.toFloat())
+            canvas.clipRect(0f, 0f, w, h)
 
             canvas.drawRect(0f, 0f, w, h, fill)
-            canvas.drawOval(RectF(w * 0.21f, h * 0.19f, w * 0.54f, h * 0.69f), figure)
+            canvas.drawOval(discRect(w, h), figure)
 
             val strokeFraction = (spec?.border ?: 40f) / intrinsicWidth
             val stroke = w * strokeFraction
             if (stroke > 0f) {
+                // Centred on the edge, as on iOS and web, so only the inner half shows.
                 border.strokeWidth = stroke
-                canvas.drawRect(stroke / 2f, stroke / 2f, w - stroke / 2f, h - stroke / 2f, border)
+                canvas.drawRect(0f, 0f, w, h, border)
             }
 
             canvas.restore()
+        }
+
+        /**
+         * Returns the disc's box in a [w] by [h] drawing of this image, matching the iOS and web
+         * placeholders: a spec image has a circle at 15% in with a side of half its shorter edge;
+         * the default image has its own fixed disc.
+         *
+         * @param w the drawn width
+         * @param h the drawn height
+         * @returns the disc's bounds
+         */
+        private fun discRect(w: Float, h: Float): RectF {
+            if (spec == null) {
+                return RectF(w * 0.21f, h * 0.19f, w * 0.54f, h * 0.69f)
+            }
+            val sx = w / intrinsicWidth
+            val sy = h / intrinsicHeight
+            val side = minOf(intrinsicWidth, intrinsicHeight) * 0.5f
+            val left = intrinsicWidth * 0.15f
+            val top = intrinsicHeight * 0.15f
+            return RectF(left * sx, top * sy, (left + side) * sx, (top + side) * sy)
         }
 
         override fun setAlpha(alpha: Int) = Unit

@@ -6,7 +6,6 @@ import android.widget.EditText
 import android.view.Gravity
 import android.content.Context
 import android.graphics.drawable.ColorDrawable
-import android.graphics.drawable.LayerDrawable
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
@@ -41,6 +40,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertSame
 import org.junit.Before
@@ -137,17 +137,19 @@ public class EnvironmentConditionsViewTest {
     }
 
     @Test
-    public fun testAStackImageKeepsItsOwnBackgroundOverItsRecoloredShape() {
+    public fun testAStackImageKeepsItsOwnBackgroundAndItsRecoloredShape() {
         val stack = """
             {"type": "stack_image_view", "identifier": "stack", "background_color": $COLOR,
              "items": [{"type": "shape", "shape": {"type": "rectangle", "color": $COLOR}}]}
         """.trimIndent()
         val (view, host) = embedded(width = 300, scene = scene(stack))
         val image = view.descendants().filterIsInstance<StackImageView>().single()
-        assertTrue("the shape with the view's background over it", image.background is LayerDrawable)
+        assertNotNull("its own background", image.background)
+        assertNotNull("its shape", image.getChildAt(0).background)
 
         cross(host)
-        assertTrue("still both, not the shape alone: ${image.background}", image.background is LayerDrawable)
+        assertNotNull("still its own background", image.background)
+        assertNotNull("still its shape", image.getChildAt(0).background)
     }
 
     @Test

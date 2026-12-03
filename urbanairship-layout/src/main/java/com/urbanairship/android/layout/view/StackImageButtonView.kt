@@ -3,8 +3,6 @@ package com.urbanairship.android.layout.view
 
 import com.urbanairship.android.layout.property.SelectorEnvironment
 import android.content.Context
-import android.graphics.drawable.Drawable
-import android.graphics.drawable.LayerDrawable
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.FrameLayout.LayoutParams.MATCH_PARENT
@@ -26,12 +24,13 @@ import com.urbanairship.android.layout.model.ImageButtonModel
 import com.urbanairship.android.layout.model.ItemProperties
 import com.urbanairship.android.layout.model.LabelModel
 import com.urbanairship.android.layout.model.StackImageButtonModel
+import com.urbanairship.android.layout.model.StackImageState
+import com.urbanairship.android.layout.model.resolveState
 import com.urbanairship.android.layout.property.CheckboxStyle
 import com.urbanairship.android.layout.property.HorizontalPosition
 import com.urbanairship.android.layout.property.Image
 import com.urbanairship.android.layout.property.MediaFit
 import com.urbanairship.android.layout.property.TapEffect
-import com.urbanairship.android.layout.shape.Shape
 import com.urbanairship.android.layout.util.LayoutUtils
 import com.urbanairship.android.layout.util.ResourceUtils
 import com.urbanairship.android.layout.util.ResourceUtils.dpToPx
@@ -53,18 +52,17 @@ internal class StackImageButtonView(
 
     private var visibilityChangeListener: BaseView.VisibilityChangeListener? = null
 
-    private var lastState: StackImageButtonModel.ResolvedState? = null
+    private val layers = StackItemLayers(this, viewEnvironment, itemProperties)
+
+    private var lastState: StackImageState? = null
 
     /** The state its items were last rendered for. */
     private var currentState: ThomasState? = null
 
-    /** The shape item's drawable, which the view's own background and border are laid over. */
-    private var baseBackground: Drawable? = null
-
     private val button: CropImageButton by lazy { makeImageButton(model) }
 
     init {
-        renderItems(model.viewInfo.items)
+        updateButton(null)
 
         model.listener = object : ButtonModel.Listener {
             override fun setEnabled(enabled: Boolean) {
@@ -86,7 +84,7 @@ internal class StackImageButtonView(
                 LayoutUtils.dismissSoftKeyboard(this@StackImageButtonView)
 
             override fun setBackground(old: Background?, new: Background) {
-                LayoutUtils.updateBackground(this@StackImageButtonView, baseBackground, old, new)
+                LayoutUtils.updateBackground(this@StackImageButtonView, old, new)
             }
         }
     }
@@ -96,11 +94,7 @@ internal class StackImageButtonView(
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
         super.onVisibilityChanged(changedView, visibility)
         visibilityChangeListener?.onVisibilityChanged(visibility)
-    }
-
-    private fun buildLayerDrawable(
-        context: Context, shape: Shape): Drawable {
-        return shape.getDrawable(context)
+        if (visibility == VISIBLE) layers.onVisible()
     }
 
     private fun makeImageButton(model: StackImageButtonModel): CropImageButton {
@@ -113,13 +107,13 @@ internal class StackImageButtonView(
             setPadding(0, 0, 0, 0)
 
             // Set the content description using resolved content description
-            model.resolveContentDescription(context, null)?.ifNotEmpty {
+            model.viewInfo.resolveState(null).resolveContentDescription(context)?.ifNotEmpty {
                 contentDescription = it
             }
         }
     }
 
-    /** Renders its items again now, so the shape is in place for the background laid over it. */
+    /** Renders its items again, so their colors resolve for the new conditions. */
     override fun onEnvironmentConditionsChanged() {
         lastState = null
         updateButton(currentState)
@@ -127,14 +121,17 @@ internal class StackImageButtonView(
 
     private fun updateButton(state: ThomasState?) {
         currentState = state
-        val resolvedState = model.resolveState(context, state)
+        val resolvedState = model.viewInfo.resolveState(state)
         if (resolvedState == this.lastState) {
             return
         }
 
-        resolvedState.items?.let { renderItems(it) }
+        // Only when the items change, so a description-only change doesn't reload every image layer.
+        if (resolvedState.items != lastState?.items) {
+            resolvedState.items?.let { renderItems(it) }
+        }
 
-        val newContentDescription = model.resolveContentDescription(context, state)
+        val newContentDescription = resolvedState.resolveContentDescription(context)
         if (newContentDescription != button.contentDescription) {
             button.contentDescription = newContentDescription
         }
@@ -143,28 +140,81 @@ internal class StackImageButtonView(
     }
 
     private fun renderItems(items: List<StackItemInfo>) {
-        items.forEach { item ->
-            when (item) {
-                is StackItemInfo.ShapeItem -> {
-                    baseBackground = buildLayerDrawable(context, item.shape)
-                    background = baseBackground
-                }
-                is StackItemInfo.IconItem -> createOrUpdateIcon(item.icon as Image.Icon)
-                is StackItemInfo.ImageItem -> createOrUpdateImage(item)
-            }
+        val plan = StackItemPlan.of(items)
+        layers.render(plan)
+        renderMain(plan.main)
+    }
+
+    /** The item [renderMain] last drew, which a stale image load is replaced with. */
+    private var main: StackItemInfo? = null
+
+    private fun renderMain(item: StackItemInfo?) {
+        main = item
+        when (item) {
+            is StackItemInfo.IconItem -> createOrUpdateIcon(item.icon as Image.Icon)
+            is StackItemInfo.ImageItem -> createOrUpdateImage(item)
+            else -> addEmptyButton()
+        }
+    }
+
+    /**
+     * Draws [main] again over a stale load's image, reloading it when it is a different image.
+     *
+     * A loader that doesn't cancel the earlier request lands the stale image on the same view.
+     *
+     * @param staleUrl the URL the stale load fetched.
+     */
+    private fun redrawOverStaleLoad(staleUrl: String) {
+        val current = main
+        if (current is StackItemInfo.ImageItem) {
+            if (current.resolveUrl(SelectorEnvironment.from(context)) == staleUrl) return
+            forgetImage()
+        }
+        renderMain(current)
+    }
+
+    /** Bumped whenever the image to show changes, so a load for an earlier one can tell it's stale. */
+    private var imageGeneration = 0
+
+    private fun forgetImage() {
+        loadedImageUrl = null
+        imageGeneration++
+    }
+
+    /** Shows the button with nothing of its own to draw, so a stack of shapes still takes taps. */
+    private fun addEmptyButton() {
+        forgetImage()
+        with(button) {
+            setImageDrawable(null)
+            imageTintList = null
+        }
+        applyIconRippleEffect(button, model.viewInfo.tapEffect)
+        if (button.parent == null) {
+            addView(button, layers.mainIndex)
         }
     }
 
     private fun createOrUpdateIcon(icon: Image.Icon) {
+        forgetImage()
         with(button) {
             scaleType = FIT_CENTER
+            contentScale = 1f
             setImageDrawable(icon.getDrawable(context, isEnabled))
             imageTintList =
                 LayoutUtils.pressedColorStateList(icon.tint.resolve(context))
         }
         applyIconRippleEffect(button, model.viewInfo.tapEffect)
         if (button.parent == null) {
-            addView(button)
+            addView(button, layers.mainIndex)
+        }
+    }
+
+    private fun applyFit(item: StackItemInfo.ImageItem) {
+        if (item.mediaFit == MediaFit.FIT_CROP) {
+            button.setParentLayoutParams(layoutParams)
+            button.setImagePosition(item.cropPosition)
+        } else {
+            button.scaleType = item.mediaFit.scaleType
         }
     }
 
@@ -172,26 +222,31 @@ internal class StackImageButtonView(
     private var loadedImageUrl: String? = null
 
     private fun createOrUpdateImage(item: StackItemInfo.ImageItem) {
+        button.contentScale = item.scale
         val resolvedUrl = item.resolveUrl(SelectorEnvironment.from(context))
-        if (resolvedUrl == loadedImageUrl) return
+        if (resolvedUrl == loadedImageUrl) {
+            // The same image can come back with a different fit or position.
+            val generation = imageGeneration
+            doOnAttach { if (generation == imageGeneration) applyFit(item) }
+            return
+        }
+        // An icon left in place would show untinted at the image's scale until the image arrives.
+        if (loadedImageUrl == null) button.setImageDrawable(null)
+        forgetImage()
         loadedImageUrl = resolvedUrl
+        val generation = imageGeneration
+        button.imageTintList = null
         val cached = viewEnvironment.imageCache()?.get(resolvedUrl)
         val url = cached?.path ?: resolvedUrl
 
         doOnAttach {
-            val parentLayoutParams = layoutParams
-
-            if (item.mediaFit == MediaFit.FIT_CROP) {
-                button.setParentLayoutParams(parentLayoutParams)
-                button.setImagePosition(item.cropPosition)
-            } else {
-                button.scaleType = item.mediaFit.scaleType
-            }
+            if (generation != imageGeneration) return@doOnAttach
+            applyFit(item)
 
             applyImageRippleEffect(button, model.viewInfo.tapEffect, model.viewInfo.border?.radii { dpToPx(context, it) })
 
             if (button.parent == null) {
-                addView(button)
+                addView(button, layers.mainIndex)
             }
 
             var isLoaded = false
@@ -201,7 +256,10 @@ internal class StackImageButtonView(
                 ImageRequestOptions.newBuilder(url)
                     .setImageSizeResolver(ThomasImageSizeResolver(itemProperties?.size, cached?.size))
                     .setImageLoadedCallback { success ->
-                        if (success) {
+                        if (generation != imageGeneration) {
+                            // Posted: Glide sets the stale drawable after this callback returns.
+                            post { redrawOverStaleLoad(resolvedUrl) }
+                        } else if (success) {
                             isLoaded = true
                         }
                     }
@@ -214,7 +272,7 @@ internal class StackImageButtonView(
             // once they become visible and have a measured size.
             visibilityChangeListener = object : BaseView.VisibilityChangeListener {
                 override fun onVisibilityChanged(visibility: Int) {
-                    if (visibility == VISIBLE && !isLoaded) {
+                    if (visibility == VISIBLE && !isLoaded && generation == imageGeneration) {
                         loadImage(url)
                     }
                 }

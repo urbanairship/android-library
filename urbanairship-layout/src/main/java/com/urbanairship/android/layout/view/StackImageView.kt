@@ -1,7 +1,6 @@
 /* Copyright Airship and Contributors */
 package com.urbanairship.android.layout.view
 
-import android.graphics.drawable.Drawable
 import com.urbanairship.android.layout.property.SelectorEnvironment
 import android.content.Context
 import android.view.View
@@ -18,7 +17,9 @@ import com.urbanairship.android.layout.info.StackItemInfo
 import com.urbanairship.android.layout.model.Background
 import com.urbanairship.android.layout.model.BaseModel
 import com.urbanairship.android.layout.model.ItemProperties
+import com.urbanairship.android.layout.model.StackImageState
 import com.urbanairship.android.layout.model.StackImageViewModel
+import com.urbanairship.android.layout.model.resolveState
 import com.urbanairship.android.layout.property.Image
 import com.urbanairship.android.layout.property.MediaFit
 import com.urbanairship.android.layout.util.LayoutUtils
@@ -41,10 +42,14 @@ internal class StackImageView(
 
     private var visibilityChangeListener: BaseView.VisibilityChangeListener? = null
 
+    private val layers = StackItemLayers(this, viewEnvironment, itemProperties)
+
     private val imageView: CropImageView by lazy { makeImageView() }
 
-    /** The shape item's drawable, which the view's own background and border are laid over. */
-    private var baseBackground: Drawable? = null
+    private var lastState: StackImageState? = null
+
+    /** The state its items were last rendered for. */
+    private var currentState: ThomasState? = null
 
     init {
         model.contentDescription(context).ifNotEmpty { contentDescription = it }
@@ -53,21 +58,21 @@ internal class StackImageView(
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         }
 
-        renderItems(model.viewInfo.items)
+        update(null)
 
         model.listener = object : BaseModel.Listener {
             override fun setEnabled(enabled: Boolean) {
                 this@StackImageView.isEnabled = enabled
             }
 
-            override fun onStateUpdated(state: ThomasState) {}
+            override fun onStateUpdated(state: ThomasState) = update(state)
 
             override fun setVisibility(visible: Boolean) {
                 this@StackImageView.isVisible = visible
             }
 
             override fun setBackground(old: Background?, new: Background) {
-                LayoutUtils.updateBackground(this@StackImageView, baseBackground, old, new)
+                LayoutUtils.updateBackground(this@StackImageView, old, new)
             }
         }
     }
@@ -75,6 +80,7 @@ internal class StackImageView(
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
         super.onVisibilityChanged(changedView, visibility)
         visibilityChangeListener?.onVisibilityChanged(visibility)
+        if (visibility == VISIBLE) layers.onVisible()
     }
 
     private fun makeImageView(): CropImageView {
@@ -89,30 +95,95 @@ internal class StackImageView(
     }
 
     override fun onEnvironmentConditionsChanged() {
-        renderItems(model.viewInfo.items)
+        lastState = null
+        update(currentState)
+    }
+
+    private fun update(state: ThomasState?) {
+        currentState = state
+        val resolved = model.viewInfo.resolveState(state)
+        if (resolved == lastState) return
+
+        // Only when the items change, so a description-only change doesn't reload every image layer.
+        if (resolved.items != lastState?.items) {
+            resolved.items?.let { renderItems(it) }
+        }
+
+        val description = resolved.resolveContentDescription(context)
+        if (description != contentDescription) {
+            contentDescription = description
+        }
+
+        lastState = resolved
     }
 
     private fun renderItems(items: List<StackItemInfo>) {
-        items.forEach { item ->
-            when (item) {
-                is StackItemInfo.ShapeItem -> {
-                    baseBackground = item.shape.getDrawable(context)
-                    background = baseBackground
-                }
-                is StackItemInfo.IconItem -> createOrUpdateIcon(item.icon as Image.Icon)
-                is StackItemInfo.ImageItem -> createOrUpdateImage(item)
-            }
+        val plan = StackItemPlan.of(items)
+        layers.render(plan)
+        renderMain(plan.main)
+    }
+
+    /** The item [renderMain] last drew, which a stale image load is replaced with. */
+    private var main: StackItemInfo? = null
+
+    private fun renderMain(item: StackItemInfo?) {
+        main = item
+        when (item) {
+            is StackItemInfo.IconItem -> createOrUpdateIcon(item.icon as Image.Icon)
+            is StackItemInfo.ImageItem -> createOrUpdateImage(item)
+            else -> removeImageView()
         }
     }
 
+    private fun removeImageView() {
+        forgetImage()
+        imageView.setImageDrawable(null)
+        removeView(imageView)
+    }
+
+    /**
+     * Draws [main] again over a stale load's image, reloading it when it is a different image.
+     *
+     * A loader that doesn't cancel the earlier request lands the stale image on the same view.
+     *
+     * @param staleUrl the URL the stale load fetched.
+     */
+    private fun redrawOverStaleLoad(staleUrl: String) {
+        val current = main
+        if (current is StackItemInfo.ImageItem) {
+            if (current.resolveUrl(SelectorEnvironment.from(context)) == staleUrl) return
+            forgetImage()
+        }
+        renderMain(current)
+    }
+
+    /** Bumped whenever the image to show changes, so a load for an earlier one can tell it's stale. */
+    private var imageGeneration = 0
+
+    private fun forgetImage() {
+        loadedImageUrl = null
+        imageGeneration++
+    }
+
     private fun createOrUpdateIcon(icon: Image.Icon) {
+        forgetImage()
         with(imageView) {
             scaleType = FIT_CENTER
+            contentScale = 1f
             setImageDrawable(icon.getDrawable(context, isEnabled))
             imageTintList = LayoutUtils.pressedColorStateList(icon.tint.resolve(context))
         }
         if (imageView.parent == null) {
-            addView(imageView)
+            addView(imageView, layers.mainIndex)
+        }
+    }
+
+    private fun applyFit(item: StackItemInfo.ImageItem) {
+        if (item.mediaFit == MediaFit.FIT_CROP) {
+            imageView.setParentLayoutParams(layoutParams)
+            imageView.setImagePosition(item.cropPosition)
+        } else {
+            imageView.scaleType = item.mediaFit.scaleType
         }
     }
 
@@ -120,24 +191,29 @@ internal class StackImageView(
     private var loadedImageUrl: String? = null
 
     private fun createOrUpdateImage(item: StackItemInfo.ImageItem) {
+        imageView.contentScale = item.scale
         val resolvedUrl = item.resolveUrl(SelectorEnvironment.from(context))
-        if (resolvedUrl == loadedImageUrl) return
+        if (resolvedUrl == loadedImageUrl) {
+            // The same image can come back with a different fit or position.
+            val generation = imageGeneration
+            doOnAttach { if (generation == imageGeneration) applyFit(item) }
+            return
+        }
+        // An icon left in place would show untinted at the image's scale until the image arrives.
+        if (loadedImageUrl == null) imageView.setImageDrawable(null)
+        forgetImage()
         loadedImageUrl = resolvedUrl
+        val generation = imageGeneration
+        imageView.imageTintList = null
         val cached = viewEnvironment.imageCache()?.get(resolvedUrl)
         val url = cached?.path ?: resolvedUrl
 
         doOnAttach {
-            val parentLayoutParams = layoutParams
-
-            if (item.mediaFit == MediaFit.FIT_CROP) {
-                imageView.setParentLayoutParams(parentLayoutParams)
-                imageView.setImagePosition(item.cropPosition)
-            } else {
-                imageView.scaleType = item.mediaFit.scaleType
-            }
+            if (generation != imageGeneration) return@doOnAttach
+            applyFit(item)
 
             if (imageView.parent == null) {
-                addView(imageView)
+                addView(imageView, layers.mainIndex)
             }
 
             var isLoaded = false
@@ -147,7 +223,10 @@ internal class StackImageView(
                 ImageRequestOptions.newBuilder(url)
                     .setImageSizeResolver(ThomasImageSizeResolver(itemProperties?.size, cached?.size))
                     .setImageLoadedCallback { success ->
-                        if (success) {
+                        if (generation != imageGeneration) {
+                            // Posted: Glide sets the stale drawable after this callback returns.
+                            post { redrawOverStaleLoad(resolvedUrl) }
+                        } else if (success) {
                             isLoaded = true
                         } else {
                             UALog.w { "Failed to load image: $url" }
@@ -162,7 +241,7 @@ internal class StackImageView(
             // once they become visible and have a measured size.
             visibilityChangeListener = object : BaseView.VisibilityChangeListener {
                 override fun onVisibilityChanged(visibility: Int) {
-                    if (visibility == VISIBLE && !isLoaded) {
+                    if (visibility == VISIBLE && !isLoaded && generation == imageGeneration) {
                         loadImage(url)
                     }
                 }
