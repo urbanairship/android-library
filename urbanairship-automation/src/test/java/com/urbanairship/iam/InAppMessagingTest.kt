@@ -74,6 +74,26 @@ public class InAppMessagingTest {
         assertEquals(emptyList<InAppMessageDisplayedEvent>(), received)
     }
 
+    @Test
+    public fun testThrowingListenerDoesNotStopDelivery(): TestResult = runTest {
+        val messaging = makeMessaging(StandardTestDispatcher(testScheduler))
+        var throwingCalls = 0
+        val received = mutableListOf<InAppMessageDisplayedEvent>()
+
+        messaging.addMessageDisplayedListener {
+            throwingCalls++
+            throw IllegalStateException("listener failure")
+        }
+        messaging.addMessageDisplayedListener { received.add(it) }
+        displayedEvents.tryEmit(event)
+        testScheduler.advanceUntilIdle()
+        displayedEvents.tryEmit(event)
+        testScheduler.advanceUntilIdle()
+
+        assertEquals(2, throwingCalls)
+        assertEquals(listOf(event, event), received)
+    }
+
     private fun makeMessaging(dispatcher: TestDispatcher): InAppMessaging {
         return InAppMessaging(
             executor = mockk(relaxed = true),

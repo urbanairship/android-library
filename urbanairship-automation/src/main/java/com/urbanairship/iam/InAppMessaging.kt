@@ -4,16 +4,17 @@ package com.urbanairship.iam
 
 import android.content.Context
 import androidx.annotation.MainThread
+import com.urbanairship.UALog
 import com.urbanairship.android.layout.assets.AirshipCachedAssets
 import com.urbanairship.iam.adapter.CustomDisplayAdapter
 import com.urbanairship.iam.adapter.CustomDisplayAdapterType
+import java.util.concurrent.CopyOnWriteArraySet
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
@@ -133,23 +134,36 @@ internal class InAppMessaging(
     listenerDispatcher: CoroutineDispatcher = Dispatchers.Main
 ) : InAppMessagingInterface {
 
-    private val listenerScope = CoroutineScope(listenerDispatcher + SupervisorJob())
-    private val listenerJobs = mutableMapOf<InAppMessagingInterface.MessageDisplayedListener, Job>()
+    private val displayedListeners =
+        CopyOnWriteArraySet<InAppMessagingInterface.MessageDisplayedListener>()
 
-    override fun addMessageDisplayedListener(listener: InAppMessagingInterface.MessageDisplayedListener) {
-        synchronized(listenerJobs) {
-            if (listenerJobs.containsKey(listener)) return
-            // Undispatched so the subscription exists before this returns; a display right after
-            // adding is not missed.
-            listenerJobs[listener] = listenerScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                messageDisplayedEvents.collect { listener.onMessageDisplayed(it) }
+    init {
+        // Undispatched so the subscription exists before any listener can be added; with no
+        // listeners yet, nothing can be called off the listener dispatcher.
+        CoroutineScope(listenerDispatcher + SupervisorJob()).launch(start = CoroutineStart.UNDISPATCHED) {
+            messageDisplayedEvents.collect { event ->
+                displayedListeners.forEach { notify(it, event) }
             }
         }
     }
 
+    override fun addMessageDisplayedListener(listener: InAppMessagingInterface.MessageDisplayedListener) {
+        displayedListeners.add(listener)
+    }
+
     override fun removeMessageDisplayedListener(listener: InAppMessagingInterface.MessageDisplayedListener) {
-        synchronized(listenerJobs) {
-            listenerJobs.remove(listener)?.cancel()
+        displayedListeners.remove(listener)
+    }
+
+    private fun notify(
+        listener: InAppMessagingInterface.MessageDisplayedListener,
+        event: InAppMessageDisplayedEvent
+    ) {
+        // A throwing listener must not end the shared collector, or every listener stops.
+        try {
+            listener.onMessageDisplayed(event)
+        } catch (e: Exception) {
+            UALog.e(e) { "Message displayed listener failed" }
         }
     }
 
