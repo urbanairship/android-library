@@ -1,6 +1,9 @@
 /* Copyright Airship and Contributors */
 package com.urbanairship.android.layout.model
 
+import com.urbanairship.android.layout.property.PlacementSafeArea
+import com.urbanairship.android.layout.property.SafeAreaInsets
+import com.urbanairship.android.layout.property.SizeRelativeTo
 import com.urbanairship.json.JsonMap
 
 /**
@@ -22,10 +25,24 @@ import com.urbanairship.json.JsonMap
  * @hide
  */
 internal interface SafeAreaAware {
-    fun shouldIgnoreSafeArea(): Boolean
+    /**
+     * Returns whether the frame may extend under any edge's unsafe area.
+     *
+     * @return true when at least one edge is `cascade` or `ignore`.
+     */
+    fun extendsUnderAnyEdge(): Boolean = safeArea.modes.extendsUnderAnyEdge
+
+    /** The region the placement is sized in and each edge's mode. */
+    val safeArea: PlacementSafeArea
 
     companion object {
         fun ignoreSafeAreaFromJson(json: JsonMap): Boolean =
             json.opt("ignore_safe_area").getBoolean(false)
+
+        fun safeAreaInsetsFromJson(json: JsonMap): SafeAreaInsets? =
+            SafeAreaInsets.fromJson(json["safe_area_insets"])
+
+        fun sizeRelativeToFromJson(json: JsonMap): SizeRelativeTo? =
+            SizeRelativeTo.fromJson(json["size_relative_to"])
     }
 }

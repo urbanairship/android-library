@@ -4,6 +4,8 @@ package com.urbanairship.android.layout.property
 import androidx.annotation.RestrictTo
 import com.urbanairship.android.layout.model.SafeAreaAware
 import com.urbanairship.android.layout.model.SafeAreaAware.Companion.ignoreSafeAreaFromJson
+import com.urbanairship.android.layout.model.SafeAreaAware.Companion.safeAreaInsetsFromJson
+import com.urbanairship.android.layout.model.SafeAreaAware.Companion.sizeRelativeToFromJson
 import com.urbanairship.json.JsonException
 import com.urbanairship.json.JsonMap
 import com.urbanairship.json.JsonValue
@@ -23,11 +25,13 @@ public class ModalPlacement(
     public val border: Border?,
     public val backgroundColor: Color?,
     public val shadow: Shadow?,
-    public val transition: ModalTransition?
+    public val transition: ModalTransition?,
+    private val safeAreaInsets: SafeAreaInsets? = null,
+    private val sizeRelativeTo: SizeRelativeTo? = null
 ) : SafeAreaAware {
 
-    public override fun shouldIgnoreSafeArea(): Boolean {
-        return ignoreSafeArea
+    override val safeArea: PlacementSafeArea by lazy {
+        PlacementSafeArea.resolve(ignoreSafeArea, safeAreaInsets, sizeRelativeTo, size, position)
     }
 
     public companion object {
@@ -61,7 +65,9 @@ public class ModalPlacement(
                 border = content[KEY_BORDER]?.let(Border::fromJson),
                 backgroundColor = content[KEY_BACKGROUND_COLOR]?.let(Color::fromJson),
                 shadow = shadow,
-                transition = content[KEY_TRANSITION]?.let(ModalTransition::fromJson)
+                transition = content[KEY_TRANSITION]?.let(ModalTransition::fromJson),
+                safeAreaInsets = safeAreaInsetsFromJson(content),
+                sizeRelativeTo = sizeRelativeToFromJson(content)
             )
         }
     }

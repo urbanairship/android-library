@@ -27,12 +27,13 @@ import com.urbanairship.android.layout.widget.ScrollContentFrame
 import com.urbanairship.android.layout.widget.VideoBackgroundChildren
 import com.urbanairship.android.layout.widget.addDescendantFocusables
 import com.urbanairship.android.layout.widget.PercentBaseProvider
+import com.urbanairship.android.layout.widget.ShrinkableView
 
 internal class HorizontalScrollLayoutView(
     context: Context,
     model: HorizontalScrollLayoutModel,
     viewEnvironment: ViewEnvironment
-) : HorizontalScrollView(context), BaseView, PercentBaseProvider {
+) : HorizontalScrollView(context), BaseView, PercentBaseProvider, ShrinkableView {
 
     private val contentView: View
 
@@ -121,6 +122,11 @@ internal class HorizontalScrollLayoutView(
             ViewCompat.dispatchApplyWindowInsets(contentView, insets)
         }
     }
+
+    override fun isShrinkable(): Boolean = true
+
+    // Content cut short across the scroll axis can't be scrolled to, so only the scroll axis gives.
+    override fun isShrinkable(horizontal: Boolean): Boolean = horizontal
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         // HorizontalScrollView measures its content with an UNSPECIFIED width so it can scroll,

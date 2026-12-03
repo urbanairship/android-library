@@ -55,6 +55,7 @@ import com.urbanairship.android.layout.widget.ClippableViewDelegate
 import com.urbanairship.android.layout.widget.FillsOfferedWidth
 import com.urbanairship.android.layout.widget.LengthBasisProvider
 import com.urbanairship.android.layout.widget.ShrinkableView
+import com.urbanairship.android.layout.widget.shrinksAlong
 import com.urbanairship.android.layout.widget.VideoBackgroundChildren
 import com.urbanairship.android.layout.widget.backgroundsBoxHeight
 import com.urbanairship.android.layout.widget.backgroundsBoxWidth
@@ -188,6 +189,9 @@ internal class GridLayoutView(
     }
 
     override fun isShrinkable(): Boolean = model.isShrinkable
+
+    override fun isShrinkable(horizontal: Boolean): Boolean =
+        model.items.zip(cells).any { (item, cell) -> item.model.isShrinkable && cell.item.shrinksAlong(horizontal) }
 
     /** The header, the cells in placement order, then the footer, leaving out any background layer. */
     override fun childrenInReadingOrder(): List<View> =

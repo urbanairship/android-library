@@ -28,6 +28,9 @@ internal class HorizontalScrollLayoutModel(
     )
 
 
+    /** A scroll can give up length along its scroll axis, where its content scrolls instead. */
+    override var isShrinkable: Boolean = true
+
     /** Wraps a view without resizing it, so what it wraps answers for it. */
     override fun establishesLength(direction: Direction): Boolean =
         view.establishesLength(direction)

@@ -36,6 +36,7 @@ import com.urbanairship.android.layout.property.PagerControllerBranching
 import com.urbanairship.android.layout.property.PagerGesture
 import com.urbanairship.android.layout.property.ParallaxBackground
 import com.urbanairship.android.layout.property.Position
+import com.urbanairship.android.layout.property.SafeAreaInsets
 import com.urbanairship.android.layout.property.ScoreStyle
 import com.urbanairship.android.layout.property.SelectorEnvironment
 import com.urbanairship.android.layout.property.Size
@@ -317,12 +318,25 @@ private fun identifiable(json: JsonMap): Identifiable =
 
 internal interface SafeAreaAware {
     val ignoreSafeArea: Boolean
+
+    /** The item's `safe_area_insets`, or null when absent. */
+    val safeAreaInsets: SafeAreaInsets.Edges?
+
+    /** Each edge's mode: [safeAreaInsets] when present, else [ignoreSafeArea] on all four edges. */
+    val safeAreaModes: SafeAreaInsets.Edges
+        get() = safeAreaInsets ?: SafeAreaInsets.of(ignoreSafeArea)
 }
 
-internal class SafeAreaAwareInfo(override val ignoreSafeArea: Boolean) : SafeAreaAware
+internal class SafeAreaAwareInfo(
+    override val ignoreSafeArea: Boolean,
+    override val safeAreaInsets: SafeAreaInsets.Edges? = null
+) : SafeAreaAware
 
 private fun safeAreaAware(json: JsonMap): SafeAreaAware =
-    SafeAreaAwareInfo(ignoreSafeArea = json.optionalField("ignore_safe_area") ?: false)
+    SafeAreaAwareInfo(
+        ignoreSafeArea = json.optionalField("ignore_safe_area") ?: false,
+        safeAreaInsets = SafeAreaInsets.Edges.fromJson(json["safe_area_insets"])
+    )
 
 internal data class ValidationAction(
     val outcomes: List<Outcome>

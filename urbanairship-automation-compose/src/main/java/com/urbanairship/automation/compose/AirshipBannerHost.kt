@@ -58,10 +58,15 @@ import kotlinx.coroutines.withContext
 /**
  * A host container that displays Thomas banners.
  *
- * Add a single banner host to the app's layout, after applying any window insets, and above any
- * content that banners should overlay. Banners are positioned within the host's bounds, per the
- * banner's placement, so the host should generally be sized to fill the area that banners may
- * be displayed in.
+ * Add a single banner host to the app's layout, above any content that banners should overlay.
+ * Banners are positioned within the host's bounds, per the banner's placement, so the host should
+ * fill the window: don't pad it for window insets or consume them before they reach it. Each banner
+ * keeps itself clear of the system bars, display cutout and keyboard as its placement asks,
+ * reading the insets from the window.
+ *
+ * The app should draw edge-to-edge, for example with `enableEdgeToEdge()`. In a window that stops
+ * at the system bars, a banner that keeps clear of a bar still adds that bar's inset, so a bottom
+ * banner sits a navigation bar's height above the bottom of the window.
  *
  * The host must be attached to an Activity that implements
  * [androidx.lifecycle.LifecycleOwner] (as all `ComponentActivity` subclasses do), or banner

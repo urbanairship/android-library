@@ -40,6 +40,7 @@ import com.urbanairship.android.layout.widget.Clippable
 import com.urbanairship.android.layout.widget.ClippableViewDelegate
 import com.urbanairship.android.layout.widget.VideoBackgroundChildren
 import com.urbanairship.android.layout.widget.ShrinkableView
+import com.urbanairship.android.layout.widget.shrinksAlong
 import com.urbanairship.android.layout.widget.TappableView
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.delay
@@ -189,6 +190,8 @@ internal class ButtonLayoutView(
 
     /** Button layouts may be shrunk if they contain a media view. */
     override fun isShrinkable(): Boolean = model.isShrinkable
+
+    override fun isShrinkable(horizontal: Boolean): Boolean = model.isShrinkable && view.shrinksAlong(horizontal)
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
         super.onLayout(changed, l, t, r, b)

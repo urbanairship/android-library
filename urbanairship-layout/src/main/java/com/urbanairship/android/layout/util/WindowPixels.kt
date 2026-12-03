@@ -4,12 +4,12 @@ package com.urbanairship.android.layout.util
 import androidx.core.graphics.Insets
 
 /**
- * A window's size in pixels, with and without its system bars.
+ * A window's size in pixels, with and without its unsafe area (system bars and display cutout).
  *
  * @property width the whole window's width.
  * @property height the whole window's height.
- * @property safeWidth the width left after the system bars.
- * @property safeHeight the height left after the system bars.
+ * @property safeWidth the width left after the unsafe area.
+ * @property safeHeight the height left after the unsafe area.
  */
 internal data class WindowPixels(
     val width: Int,
@@ -27,18 +27,18 @@ internal data class WindowPixels(
     companion object {
 
         /**
-         * Returns a window of [width] by [height] whose safe area is what [systemBars] leave.
+         * Returns a window of [width] by [height] whose safe area is what [unsafe] leaves.
          *
          * @param width the whole window's width.
          * @param height the whole window's height.
-         * @param systemBars the system bars' insets on each edge of that window.
-         * @return the window's size with and without the system bars.
+         * @param unsafe the unsafe area's insets on each edge of that window.
+         * @return the window's size with and without the unsafe area.
          */
-        fun of(width: Int, height: Int, systemBars: Insets): WindowPixels = WindowPixels(
+        fun of(width: Int, height: Int, unsafe: Insets): WindowPixels = WindowPixels(
             width = width,
             height = height,
-            safeWidth = (width - systemBars.left - systemBars.right).coerceAtLeast(0),
-            safeHeight = (height - systemBars.top - systemBars.bottom).coerceAtLeast(0)
+            safeWidth = (width - unsafe.left - unsafe.right).coerceAtLeast(0),
+            safeHeight = (height - unsafe.top - unsafe.bottom).coerceAtLeast(0)
         )
     }
 }

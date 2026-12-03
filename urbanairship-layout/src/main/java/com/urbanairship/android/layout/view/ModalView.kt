@@ -20,14 +20,20 @@ import android.widget.LinearLayout
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.MATCH_CONSTRAINT
 import androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.MATCH_PARENT
+import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.updatePadding
 import com.urbanairship.android.layout.environment.EnvironmentFrameTracker
 import com.urbanairship.android.layout.ModalPresentation
 import com.urbanairship.android.layout.environment.ViewEnvironment
 import com.urbanairship.android.layout.model.AnyModel
 import com.urbanairship.android.layout.property.ModalPlacement
+import com.urbanairship.android.layout.property.PlacementSafeArea
+import com.urbanairship.android.layout.property.safeAreaInsets
+import com.urbanairship.android.layout.property.withSafeArea
+import com.urbanairship.android.layout.property.toPhysicalPx
 import com.urbanairship.android.layout.util.ConstraintSetBuilder
 import com.urbanairship.android.layout.util.LayoutUtils
 import com.urbanairship.android.layout.util.ResourceUtils
@@ -161,13 +167,13 @@ internal class ModalView(
         val size = placement.size
         val margin = placement.margin
         val viewId = modalFrame.id
-        val ignoreSafeArea = placement.shouldIgnoreSafeArea()
+        val relativeToWindow = placement.safeArea.isWindow
 
-        // Percent base: the full window (matches ConstraintLayout's constrainPercent*).
+        // Percent base: the region `size_relative_to` names, which applySafeArea pads this view to.
         val window = ResourceUtils.getWindowPixels(context, this)
         constrainedWindow = window
-        val windowWidthPx = window.width(ignoreSafeArea)
-        val windowHeightPx = window.height(ignoreSafeArea)
+        val windowWidthPx = window.width(relativeToWindow)
+        val windowHeightPx = window.height(relativeToWindow)
 
         // Overflow bound / fitted-size target: window minus the frame's outer margins.
         val horizontalMargin = (margin?.start ?: 0) + (margin?.end ?: 0)
@@ -180,8 +186,8 @@ internal class ModalView(
 
         val constraints = ConstraintSetBuilder.newBuilder(context, this)
             .constrainWithinParent(viewId)
-            .width(size, ignoreSafeArea, viewId, margin = margin)
-            .height(size, ignoreSafeArea, viewId, margin = margin)
+            .width(size, relativeToWindow, viewId, margin = margin)
+            .height(size, relativeToWindow, viewId, margin = margin)
             .aspectRatioWithinBounds(
                 size = size,
                 viewId = viewId,
@@ -189,7 +195,7 @@ internal class ModalView(
                 windowHeightPx = windowHeightPx,
                 availableWidthPx = availableWidthPx,
                 availableHeightPx = availableHeightPx,
-                ignoreSafeArea = ignoreSafeArea
+                ignoreSafeArea = relativeToWindow
             )
             .position(placement.position, viewId)
             // applyTo overwrites the frame's layout-param margins with the set's, so they go in the set too.
@@ -201,12 +207,73 @@ internal class ModalView(
             constraints.getConstraint(modalFrame.id).layout.heightMin.coerceAtLeast(0)
     }
 
+    /** The inset on each edge the placement respects; the frame is moved in off any it reaches into. */
+    private var respectedInsets: Insets = Insets.NONE
+        set(value) {
+            if (field == value) return
+            field = value
+            requestLayout()
+        }
+
+    /**
+     * Pads this view to the placement's region, keeps the frame out of the respected edges, and
+     * returns the insets the scene is handed; see [modalSafeArea].
+     *
+     * @param windowInsets the insets this view received.
+     * @param fitsDecor whether the decor already keeps the window inside the system bars, below API 28.
+     * @return the insets to dispatch to the scene.
+     */
+    internal fun applySafeArea(windowInsets: WindowInsetsCompat, fitsDecor: Boolean): WindowInsetsCompat {
+        val isRtl = layoutDirection == LAYOUT_DIRECTION_RTL
+        val safeArea = modalSafeArea(
+            windowInsets = windowInsets,
+            safeArea = placement.safeArea,
+            marginPx = placement.margin.toPhysicalPx(context, isRtl),
+            isRtl = isRtl,
+            fitsDecor = fitsDecor
+        )
+        updatePadding(
+            left = safeArea.padding.left,
+            top = safeArea.padding.top,
+            right = safeArea.padding.right,
+            bottom = safeArea.padding.bottom
+        )
+        respectedInsets = safeArea.respected
+        if (safeArea.tracksKeyboard) {
+            applyKeyboardInset(windowInsets.getInsets(WindowInsetsCompat.Type.ime()).bottom)
+        }
+        return safeArea.handed
+    }
+
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         super.onLayout(changed, left, top, right, bottom)
+        keepFrameOutOfRespectedInsets(right - left, bottom - top)
         // Lay the shade out over the full view, ignoring the system-bar padding, so it dims
         // edge-to-edge. ConstraintLayout still insets the modal frame within the padding.
         shadeView.layout(0, 0, right - left, bottom - top)
         if (!isPlacementSuperseded) environmentFrame.onLayout(right - left, bottom - top)
+    }
+
+    /**
+     * Moves each side of the frame that reaches into a respected inset in to the inset's edge,
+     * shrinking the frame; an `auto` height is capped there and its content scrolls.
+     *
+     * @param width this view's width.
+     * @param height this view's height.
+     */
+    private fun keepFrameOutOfRespectedInsets(width: Int, height: Int) {
+        val insets = respectedInsets
+        if (insets == Insets.NONE) return
+        val left = maxOf(modalFrame.left, insets.left)
+        val top = maxOf(modalFrame.top, insets.top)
+        val right = minOf(modalFrame.right, width - insets.right).coerceAtLeast(left)
+        val bottom = minOf(modalFrame.bottom, height - insets.bottom).coerceAtLeast(top)
+        if (left == modalFrame.left && top == modalFrame.top && right == modalFrame.right && bottom == modalFrame.bottom) return
+        modalFrame.measure(
+            MeasureSpec.makeMeasureSpec(right - left, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(bottom - top, MeasureSpec.EXACTLY)
+        )
+        modalFrame.layout(left, top, right, bottom)
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -234,15 +301,14 @@ internal class ModalView(
     }
 
     /**
-     * Called by [ModalActivity] when the IME bottom inset changes.
+     * Re-clamps the modal frame's minimum height when the IME's bottom inset changes.
      *
-     * The activity already accounts for the IME by adding it to the ModalView's bottom
-     * padding, so we don't need to move the modal frame ourselves here. What we *do*
-     * need to do is prevent the frame's declared `min_height` (e.g. `100%`) from
-     * forcing the MATCH_CONSTRAINT height to overflow the shrunken inner area. We
-     * clamp `matchConstraintMinHeight` directly on the LayoutParams so the change
-     * lands in the current measure pass without relying on a ConstraintSet
-     * clone/applyTo round-trip (which wasn't reliably round-tripping the override).
+     * [applySafeArea] already adds the IME to the bottom padding; this keeps a declared
+     * `min_height` from pushing the frame past the area that padding leaves. The clamp is set on
+     * the frame's `LayoutParams` so it lands in the current measure pass, not through a
+     * `ConstraintSet`, whose `applyTo` doesn't carry the override.
+     *
+     * @param imeBottom the IME's bottom inset, in pixels.
      */
     internal fun applyKeyboardInset(imeBottom: Int) {
         if (lastAppliedImeBottom == imeBottom) return
@@ -344,4 +410,58 @@ internal class ModalView(
         LayoutUtils.updateBackground(modalFrame, background, background)
         applyShadeAndShadow()
     }
+}
+
+/**
+ * The modal view's padding, the edges its frame is kept out of, and the insets it hands its scene.
+ *
+ * @property padding the view's padding: the region's offset from the window, and the IME at the bottom.
+ * @property respected the inset on each respected edge, which the frame never extends into.
+ * @property handed the insets dispatched to the scene.
+ * @property tracksKeyboard whether the view pads for the IME itself, so its frame's min height must follow it.
+ */
+internal data class ModalSafeArea(
+    val padding: Insets,
+    val respected: Insets,
+    val handed: WindowInsetsCompat,
+    val tracksKeyboard: Boolean
+)
+
+/**
+ * Returns how a modal pads itself, clamps its frame and what it hands its scene for [windowInsets].
+ *
+ * The padding is the region `size_relative_to` names, so percentages resolve inside it. Each
+ * respected edge keeps the frame out of its inset, and each edge hands down what its mode passes
+ * on, less the IME at the bottom so a respecting child doesn't clear the navigation bar inside
+ * the keyboard.
+ *
+ * @param windowInsets the insets the modal view received.
+ * @param safeArea the placement's region and modes.
+ * @param marginPx the placement's margin on each physical edge, in pixels.
+ * @param isRtl whether the modal view lays out right-to-left, which decides the side of start and end.
+ * @param fitsDecor whether the decor already keeps the window inside the system bars, below API 28.
+ * @return the padding, the respected insets, the handed insets, and whether the view tracks the keyboard.
+ */
+internal fun modalSafeArea(
+    windowInsets: WindowInsetsCompat,
+    safeArea: PlacementSafeArea,
+    marginPx: Insets,
+    isRtl: Boolean,
+    fitsDecor: Boolean
+): ModalSafeArea {
+    // adjustResize shrinks the window for the IME; ModalView follows the size change in onSizeChanged.
+    if (fitsDecor) return ModalSafeArea(Insets.NONE, Insets.NONE, WindowInsetsCompat.CONSUMED, tracksKeyboard = false)
+
+    val insets = windowInsets.safeAreaInsets()
+    val ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime())
+    val region = safeArea.regionOffset(insets)
+    val handed = safeArea.handed(insets, marginPx, isRtl)
+    return ModalSafeArea(
+        padding = Insets.of(region.left, region.top, region.right, maxOf(region.bottom, ime.bottom)),
+        respected = safeArea.modes.respectedOf(insets, isRtl),
+        handed = windowInsets.withSafeArea(
+            Insets.of(handed.left, handed.top, handed.right, maxOf(0, handed.bottom - ime.bottom))
+        ),
+        tracksKeyboard = true
+    )
 }

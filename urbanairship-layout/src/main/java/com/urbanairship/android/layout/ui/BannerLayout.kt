@@ -213,7 +213,7 @@ public class BannerLayout(
                 activityMonitor,
                 webViewClientFactory,
                 imageCache,
-                placement.shouldIgnoreSafeArea(),
+                placement.extendsUnderAnyEdge(),
                 payload.version
             )
             val model = viewModel.getOrCreateModel(

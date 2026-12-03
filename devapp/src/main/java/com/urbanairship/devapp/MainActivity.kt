@@ -59,42 +59,43 @@ class MainActivity : AppCompatActivity() {
             val selectedTopLevel = appRouter.selectedTopLevel.collectAsState().value
 
             AirshipTheme {
-                Scaffold(
-                    bottomBar = {
-                        NavigationBar {
-                            TopLevelDestination.entries.forEach { item ->
-                                NavigationBarItem(
-                                    selected = selectedTopLevel == item,
-                                    onClick = { appRouter.navigate(item) },
-                                    label = { Text(text = item.title) },
-                                    icon = { Icon(painter = painterResource(item.icon), contentDescription = null) },
-                                    alwaysShowLabel = true,
-                                )
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Scaffold(
+                        bottomBar = {
+                            NavigationBar {
+                                TopLevelDestination.entries.forEach { item ->
+                                    NavigationBarItem(
+                                        selected = selectedTopLevel == item,
+                                        onClick = { appRouter.navigate(item) },
+                                        label = { Text(text = item.title) },
+                                        icon = { Icon(painter = painterResource(item.icon), contentDescription = null) },
+                                        alwaysShowLabel = true,
+                                    )
+                                }
                             }
+                        },
+                    ) { innerPadding ->
+                        Box(
+                            modifier = Modifier.fillMaxSize().padding(innerPadding)
+                                .consumeWindowInsets(innerPadding)
+                        ) {
+                            NavDisplay(
+                                modifier = Modifier.fillMaxSize(),
+                                backStack = backstack,
+                                onBack = appRouter::pop,
+                                entryDecorators = listOf(
+                                    // Add the default decorators for managing scenes and saving state
+                                    rememberSaveableStateHolderNavEntryDecorator(),
+                                    // Then add the view model store decorator
+                                    rememberViewModelStoreNavEntryDecorator()
+                                ),
+                                entryProvider = appRouter::navigationEntry
+                            )
                         }
-                    },
-                ) { innerPadding ->
-                    Box(
-                        modifier = Modifier.fillMaxSize().padding(innerPadding)
-                            .consumeWindowInsets(innerPadding)
-                    ) {
-                        NavDisplay(
-                            modifier = Modifier.fillMaxSize(),
-                            backStack = backstack,
-                            onBack = appRouter::pop,
-                            entryDecorators = listOf(
-                                // Add the default decorators for managing scenes and saving state
-                                rememberSaveableStateHolderNavEntryDecorator(),
-                                // Then add the view model store decorator
-                                rememberViewModelStoreNavEntryDecorator()
-                            ),
-                            entryProvider = appRouter::navigationEntry
-                        )
-
-                        // Host for Thomas banners, displayed above the app content,
-                        // within the inset-padded content area.
-                        AirshipBannerHost(modifier = Modifier.fillMaxSize())
                     }
+
+                    // Over the whole window, since a banner keeps clear of the system bars itself.
+                    AirshipBannerHost(modifier = Modifier.fillMaxSize())
                 }
             }
 

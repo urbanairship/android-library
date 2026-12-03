@@ -7,7 +7,6 @@ import kotlin.math.roundToInt
 import android.content.Context
 import android.graphics.Canvas
 import android.util.SparseArray
-import android.util.SparseBooleanArray
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -27,6 +26,10 @@ import com.urbanairship.android.layout.model.ContainerLayoutModel.Item
 import com.urbanairship.android.layout.model.ItemProperties
 import com.urbanairship.android.layout.property.Background as BackgroundLayer
 import com.urbanairship.android.layout.property.Margin
+import com.urbanairship.android.layout.property.SAFE_AREA_TYPES
+import com.urbanairship.android.layout.property.safeAreaInsets
+import com.urbanairship.android.layout.property.withSafeArea
+import com.urbanairship.android.layout.property.SafeAreaInsets
 import com.urbanairship.android.layout.util.ConstraintSetBuilder
 import com.urbanairship.android.layout.util.LayoutUtils
 import com.urbanairship.android.layout.util.ResourceUtils
@@ -55,7 +58,13 @@ internal class ContainerLayoutView(
 ) : ClippableConstraintLayout(context), BaseView, ShrinkableView, AutoSizeProvider,
     LengthBasisProvider {
 
-    private val frameShouldIgnoreSafeArea = SparseBooleanArray()
+    // frameId -> the item's safe area mode on each edge.
+    private val frameSafeAreaModes = SparseArray<SafeAreaInsets.Edges>()
+    // frameId -> the respected insets its margin carries, so unchanged insets skip the rebuild.
+    private val frameInsetMargins = SparseArray<Insets>()
+    // The direction the frames' margins were last built for, once insets have been dispatched.
+    private var marginsBuiltRtl: Boolean? = null
+    private val constraintBuilder = ConstraintSetBuilder.newBuilder(context)
     private val frameMargins = SparseArray<Margin>()
     // frameId -> aspectRatio for height-auto items with a declared width. A percent width is solved
     // with the other percent items; onMeasure derives the height from it here rather than leaving it
@@ -79,7 +88,6 @@ internal class ContainerLayoutView(
     // the item rather than the frame: the frame's params are ours to rewrite during measurement,
     // while the declaration never changes.
     private val itemDeclarations = mutableListOf<Pair<Size, View>>()
-    private val insetsHandler: WindowInsetsHandler
 
     // Never touched by measure/layout above -- see `BackgroundsPainter`.
     private val backgroundsPainter = BackgroundsPainter(context, viewEnvironment) {
@@ -100,13 +108,11 @@ internal class ContainerLayoutView(
         backgroundsPainter.backgrounds = model.viewInfo.backgrounds
         backgroundsPainter.attachedViewBackgrounds = videoBackgrounds.paintedByView
         clipChildren = true
-        val constraintBuilder = ConstraintSetBuilder.newBuilder(context)
         // Before the items, so the layer draws below them. Carries no constraints of its own --
         // it's sized and placed against the container's box, not against its siblings.
         videoBackgrounds.addTo(this)
         addItems(model.items, constraintBuilder)
         constraintBuilder.build().applyTo(this)
-        insetsHandler = WindowInsetsHandler(constraintBuilder)
 
         layoutTransition = LayoutTransition().apply {
             // Prevent unwanted flickering when switching visibility between two views
@@ -187,7 +193,7 @@ internal class ContainerLayoutView(
             .size(info.size, frameId)
             .margin(info.margin, frameId)
 
-        frameShouldIgnoreSafeArea.put(frameId, info.ignoreSafeArea)
+        frameSafeAreaModes.put(frameId, info.safeAreaModes)
         frameMargins.put(frameId, info.margin ?: Margin.NONE)
         itemDeclarations.add(info.size to itemView)
 
@@ -668,80 +674,62 @@ internal class ContainerLayoutView(
     }
 
     /**
-     * Applies [insets] to the item frames, each one once, and returns them unchanged.
+     * Hands each item the insets its modes cascade, and adds the ones it respects to its margin.
      *
-     * Skips `ViewGroup`'s dispatch, which would redispatch to every frame after
-     * [WindowInsetsHandler] gave each its own insets, overwriting what an `ignore_safe_area`
-     * frame received.
+     * Doesn't call super: `ViewGroup` would dispatch the insets to the item frames a second time,
+     * replacing what each one was handed.
      *
-     * @param insets the insets from our parent.
-     * @return [insets], unconsumed.
+     * @param insets the insets the parent dispatched.
+     * @return [insets], unchanged.
      */
     override fun dispatchApplyWindowInsets(insets: WindowInsets): WindowInsets {
-        insetsHandler.apply(WindowInsetsCompat.toWindowInsetsCompat(insets, this))
+        // Not through onApplyWindowInsets, whose fitSystemWindows fallback dispatches back here.
+        val applied = WindowInsetsCompat.toWindowInsetsCompat(insets, this)
+        // Consumed insets still reach the items as zero, clearing margins and nested containers.
+        val received = if (applied.isConsumed) Insets.NONE else applied.safeAreaInsets()
+        applyInsetsToFrames(if (applied.isConsumed) NO_INSETS else applied, received)
+        marginsBuiltRtl = isLayoutRtl
         return insets
     }
 
     override fun onRtlPropertiesChanged(layoutDirection: Int) {
         super.onRtlPropertiesChanged(layoutDirection)
-        // A direction change alone redispatches no insets, e.g. a locale change the host
-        // activity handles itself, or an ancestor's layoutDirection set at runtime.
-        if (insetsHandler.marginsNeedRebuild(layoutDirection == LAYOUT_DIRECTION_RTL)) {
-            ViewCompat.requestApplyInsets(this)
-        }
+        // A direction change alone redispatches no insets, so the margins would stay on the old side.
+        val builtRtl = marginsBuiltRtl ?: return
+        if (builtRtl != (layoutDirection == LAYOUT_DIRECTION_RTL)) ViewCompat.requestApplyInsets(this)
     }
 
-    private inner class WindowInsetsHandler(
-        private val constraintBuilder: ConstraintSetBuilder
-    ) {
-        // What the frames' margins were last built from; construction applies no insets.
-        private var marginInsets = Insets.NONE
-        private var marginsRtl = false
-        private var hasInsets = false
+    /**
+     * Dispatches to each item frame [received] kept on its `cascade` edges, and sets its margin to
+     * its own plus [received] on its respected edges.
+     *
+     * @param applied the insets this view received, which the item frames' insets are built from.
+     * @param received the safe-area insets on each physical edge.
+     */
+    private fun applyInsetsToFrames(applied: WindowInsetsCompat, received: Insets) {
+        val isRtl = layoutDirection == View.LAYOUT_DIRECTION_RTL
+        var constraintsChanged = false
+        for (i in 0 until childCount) {
+            // Only the item frames below -- a `backgrounds` layer has no constraints to inset.
+            val child = getChildAt(i).takeUnless(videoBackgrounds::contains) as? ViewGroup
+                ?: continue
+            val modes = frameSafeAreaModes[child.id] ?: continue
 
-        /**
-         * Returns whether the margins were built from insets for the other direction.
-         *
-         * False before any insets arrive: the first dispatch builds them for the current direction.
-         * @param isRtl the direction the container now resolves to.
-         * @return true if insets need redispatching to move the margins.
-         */
-        fun marginsNeedRebuild(isRtl: Boolean): Boolean = hasInsets && isRtl != marginsRtl
+            val handed = applied.withSafeArea(modes.cascadedOf(received, isRtl))
+            ViewCompat.dispatchApplyWindowInsets(child, handed)
 
-        // Not through View.onApplyWindowInsets: outside View.dispatchApplyWindowInsets it falls
-        // back to fitSystemWindows, which dispatches to us again.
-        fun apply(applied: WindowInsetsCompat) {
-            if (applied.isConsumed) return
-            hasInsets = true
-            val insets = applied.getInsets(WindowInsetsCompat.Type.systemBars())
-            val isRtl = this@ContainerLayoutView.isLayoutRtl
-            // Zero system bars still dispatch: children need the IME and cutout insets, and
-            // margins built from earlier non-zero insets need resetting.
-            val updateMargins = insets != marginInsets || isRtl != marginsRtl
-            marginInsets = insets
-            marginsRtl = isRtl
-
-            var constraintsChanged = false
-            for (i in 0 until childCount) {
-                // Only the item frames below -- a `backgrounds` layer has no constraints to inset.
-                val child = getChildAt(i).takeUnless(videoBackgrounds::contains) as? ViewGroup
-                    ?: continue
-                val shouldIgnoreSafeArea = frameShouldIgnoreSafeArea[child.id, false]
-                if (shouldIgnoreSafeArea) {
-                    ViewCompat.dispatchApplyWindowInsets(child, applied)
-                } else {
-                    ViewCompat.dispatchApplyWindowInsets(child, applied.inset(insets))
-                    if (updateMargins) {
-                        // Handle insets by adding onto the child frame's margins.
-                        val margin = frameMargins[child.id]
-                        constraintBuilder.margin(margin, insets, isRtl, child.id)
-                        constraintsChanged = true
-                    }
-                }
+            val respected = modes.respectedOf(received, isRtl)
+            val margined = frameInsetMargins[child.id] ?: Insets.NONE
+            // A side inset moves between the start and end margins when the direction flips.
+            val sidesFlipped = respected != Insets.NONE && marginsBuiltRtl != isRtl
+            if (respected != margined || sidesFlipped) {
+                constraintBuilder.margin(frameMargins[child.id], respected, isRtl, child.id)
+                frameInsetMargins.put(child.id, respected)
+                constraintsChanged = true
             }
-            if (constraintsChanged) {
-                constraintBuilder.build().applyTo(this@ContainerLayoutView)
-            }
+        }
+        if (constraintsChanged) {
+            constraintBuilder.build().applyTo(this)
         }
     }
 
@@ -751,5 +739,10 @@ internal class ContainerLayoutView(
     private companion object {
         /** `SparseArray` default for "the percent solve didn't run for this frame". */
         const val NO_RESOLVED_WIDTH = -1
+
+        /** Insets of zero on every safe-area edge. */
+        val NO_INSETS: WindowInsetsCompat = WindowInsetsCompat.Builder()
+            .setInsets(SAFE_AREA_TYPES, Insets.NONE)
+            .build()
     }
 }
