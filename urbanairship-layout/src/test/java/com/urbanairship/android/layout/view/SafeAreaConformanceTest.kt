@@ -209,6 +209,24 @@ public class SafeAreaConformanceTest {
     }
 
     @Test
+    public fun testAHuggingFrameHandsItsContentTheMinimumLessTheMargins() {
+        val placement = """"size": {"width": "100%", "height": "auto", "min_height": "50%"}, $CENTRE, $IN_WINDOW, ${all("ignore")}, ${margin(top = 20, bottom = 20)}"""
+        val (host, modal, _) = modal(modalScene(placement, BLUE_FILL), insets(window))
+        val frame = rectIn(host, modal.frameView)
+        val blue = rectIn(host, modal.descendants().filterIsInstance<ContainerLayoutView>().elementAt(1))
+        report("M17", "frame=${frame.box()} view=${blue.box()}")
+        assertEquals("M17", "frame=${rect(0, 220, 400, 360).box()} view=${rect(0, 220, 400, 360).box()}", "frame=${frame.box()} view=${blue.box()}")
+    }
+
+    @Test
+    public fun testARatioFramesPercentageWidthLeavesOutTheMargins() {
+        checkModal(
+            "M18", """"size": {"width": "100%", "height": "auto", "aspect_ratio": 1}, $CENTRE, $IN_WINDOW, ${all("ignore")}, ${margin(start = 20, end = 20)}""",
+            rect(20, 220, 360, 360), Insets.NONE
+        )
+    }
+
+    @Test
     public fun testAutoOnABottomSheetHandsTheEdgesItReaches() {
         val view = container(item(height = "200", safeArea = """{"type": "all", "mode": "ignore"}"""))
         checkModal(
@@ -249,6 +267,16 @@ public class SafeAreaConformanceTest {
         checkModal(
             "L5", """"size": {"width": "50%", "height": "50%"}, "position": {"horizontal": "start", "vertical": "top"}, $IN_WINDOW, ${all("respect")}""",
             rect(48, 0, 352, 200), Insets.NONE
+        )
+    }
+
+    @Test
+    @Config(qualifiers = SHORT_QUALIFIERS)
+    public fun testARatioFrameIsFittedToAShortWindowLessTheMargins() {
+        window = SHORT
+        checkModal(
+            "L6", """"size": {"width": "100%", "height": "auto", "aspect_ratio": 1}, $CENTRE, $IN_WINDOW, ${all("ignore")}, ${margin(start = 20, end = 20)}""",
+            rect(20, 10, 360, 360), Insets.NONE
         )
     }
 
@@ -758,6 +786,7 @@ public class SafeAreaConformanceTest {
     private companion object {
         val PORTRAIT = Window(400, 800, Insets.of(20, 50, 10, 34))
         val TALL = Window(402, 874, Insets.of(0, 62, 0, 34))
+        val SHORT = Window(400, 380, Insets.NONE)
         val LANDSCAPE = Window(800, 400, Insets.of(0, 0, 0, 21), cutout = Insets.of(48, 0, 0, 0))
 
         val KEYBOARD_PATHS = listOf(KeyboardPath.DISPATCHED, KeyboardPath.ROOT_ONLY)
@@ -766,6 +795,10 @@ public class SafeAreaConformanceTest {
         const val CENTRE = """"position": {"horizontal": "center", "vertical": "center"}"""
         const val BOTTOM_CENTRE = """"position": {"horizontal": "center", "vertical": "bottom"}"""
         const val IN_WINDOW = """"size_relative_to": {"type": "window"}"""
+        /** A blue container filling its frame around 100 points of content, so it is as tall as the frame's floor. */
+        const val BLUE_FILL = """{"type": "container", "items": [{"position": {"horizontal": "center", "vertical": "center"}, "size": {"width": "100%", "height": "100%"},
+            "view": {"type": "container", "background_color": {"default": {"type": "hex", "hex": "#0000FF", "alpha": 1}}, "items": [{"position": {"horizontal": "center", "vertical": "center"},
+            "size": {"width": "100%", "height": 100}, "view": {"type": "empty_view"}}]}}]}"""
         const val BARE = """$FULL, $CENTRE, $IN_WINDOW, "safe_area_insets": {"type": "all", "mode": "ignore"}"""
         const val IN_SAFE_AREA = """"size_relative_to": {"type": "safe_area"}"""
         const val AUTO = """"safe_area_insets": {"type": "auto"}"""
@@ -788,4 +821,5 @@ public class SafeAreaConformanceTest {
 
 private const val PORTRAIT_QUALIFIERS = "w400dp-h800dp-port-mdpi"
 private const val TALL_QUALIFIERS = "w402dp-h874dp-port-mdpi"
+private const val SHORT_QUALIFIERS = "w400dp-h380dp-land-mdpi"
 private const val LANDSCAPE_QUALIFIERS = "w800dp-h400dp-land-mdpi"
