@@ -150,6 +150,10 @@ internal class LinearLayoutView(
 
     override fun isShrinkable(): Boolean = model.isShrinkable
 
+    /** A stack gives an axis only if one of its own items can, so a wrapper doesn't offer a horizontal scroll's height. */
+    override fun isShrinkable(horizontal: Boolean): Boolean =
+        model.isShrinkable && (0 until childCount).any { (stackChildAt(it) as? ShrinkableView)?.isShrinkable(horizontal) == true }
+
     /** The items as they're stacked, leaving out any background layer drawn as a child. */
     override fun childrenInReadingOrder(): List<View> = orderedItems.mapNotNull { itemViews[it] }
 

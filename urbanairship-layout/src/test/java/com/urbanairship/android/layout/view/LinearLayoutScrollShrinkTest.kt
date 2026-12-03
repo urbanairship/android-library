@@ -160,6 +160,27 @@ public class LinearLayoutScrollShrinkTest {
         assertEquals(FOOTER, wrapper.height)
     }
 
+    @Test
+    public fun aButtonHoldingAStackWithAHorizontalScrollKeepsItsHeightInABoundedColumn() {
+        val scroll = scroll("horizontal", width = "100%", height = "auto", content = fixed("$CONTENT", "$FOOTER"))
+        val button = """
+            {"type": "button_layout", "identifier": "button",
+             "view": {"type": "linear_layout", "direction": "vertical", "items": [$scroll]}}
+        """.trimIndent()
+        val stack = build(
+            direction = "vertical",
+            items = listOf(
+                wrapped(button),
+                fixed(width = "100%", height = "${BOUND - FOOTER / 2}")
+            )
+        )
+
+        measureAndLayout(stack, exactly(WIDTH), atMost(BOUND))
+
+        val (wrapper) = stackChildren(stack)
+        assertEquals(FOOTER, wrapper.height)
+    }
+
     private fun grid(item: String): String = """
         {"type": "grid_layout", "identifier": "grid",
          "config": {"columns": {"type": "fixed", "count": 1}},
