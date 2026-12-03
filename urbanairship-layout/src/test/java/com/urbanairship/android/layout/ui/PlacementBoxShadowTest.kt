@@ -95,11 +95,47 @@ public class PlacementBoxShadowTest {
     }
 
     @Test
+    public fun aModalsShadowFadesWithTheFrame() {
+        val modal = modal(BOX_SHADOW)
+        val frame = frame(modal)
+
+        frame.transitionAlpha = 0f
+        assertEquals("a Fade animates transitionAlpha", 0, render(modal).alphaAt(frame.centerX(), frame.bottom + OFFSET / 2))
+    }
+
+    @Test
+    @Config(sdk = [28])
+    public fun aModalsShadowFadesWithTheFrameBeforeTransitionAlphaIsPublic() {
+        aModalsShadowFadesWithTheFrame()
+    }
+
+    @Test
+    public fun aModalRedrawsTheShadowWhileTheFrameFades() {
+        val modal = modal(BOX_SHADOW)
+        val frame = frame(modal)
+        shadowOf(modal).clearWasInvalidated()
+
+        frame.transitionAlpha = 0.5f
+        frame.viewTreeObserver.dispatchOnPreDraw()
+
+        assertTrue(shadowOf(modal).wasInvalidated())
+    }
+
+    @Test
     public fun aBannerDrawsItsBoxShadowBelowTheFrame() {
         val banner = banner(BOX_SHADOW)
         val frame = frame(banner)
 
         assertNotEquals(0, render(banner).alphaAt(frame.centerX(), frame.bottom + OFFSET / 2))
+    }
+
+    @Test
+    public fun aBannersShadowFadesWithTheFrame() {
+        val banner = banner(BOX_SHADOW)
+        val frame = frame(banner)
+
+        frame.transitionAlpha = 0f
+        assertEquals(0, render(banner).alphaAt(frame.centerX(), frame.bottom + OFFSET / 2))
     }
 
     @Test

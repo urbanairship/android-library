@@ -8,6 +8,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.os.Build
 import android.view.View
 import android.view.ViewTreeObserver
 import androidx.annotation.ColorInt
@@ -15,6 +16,7 @@ import androidx.annotation.MainThread
 import com.urbanairship.android.layout.R
 import com.urbanairship.android.layout.property.Border
 import com.urbanairship.android.layout.property.Shadow
+import java.lang.reflect.Method
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
@@ -98,7 +100,7 @@ internal object BoxShadowPainter {
             if (target.visibility != View.VISIBLE) return
             x += target.left + target.translationX
             y += target.top + target.translationY
-            alpha *= target.alpha
+            alpha *= target.fadedAlpha
 
             (target.getTag(R.id.ua_box_shadow) as? BoxShadowSpec)
                 ?.draw(canvas, x, y, target.width, target.height, alpha)
@@ -117,12 +119,12 @@ internal object BoxShadowPainter {
     fun followAnimations(view: View) {
         var drawnX = view.translationX
         var drawnY = view.translationY
-        var drawnAlpha = view.alpha
+        var drawnAlpha = view.fadedAlpha
         val onPreDraw = ViewTreeObserver.OnPreDrawListener {
-            if (view.translationX != drawnX || view.translationY != drawnY || view.alpha != drawnAlpha) {
+            if (view.translationX != drawnX || view.translationY != drawnY || view.fadedAlpha != drawnAlpha) {
                 drawnX = view.translationX
                 drawnY = view.translationY
-                drawnAlpha = view.alpha
+                drawnAlpha = view.fadedAlpha
                 invalidateHost(view)
             }
             true
@@ -134,6 +136,18 @@ internal object BoxShadowPainter {
         })
         if (view.isAttachedToWindow) view.viewTreeObserver.addOnPreDrawListener(onPreDraw)
     }
+
+    /** The view's alpha times the `transitionAlpha` a framework `Fade` animates, which `alpha` leaves out. */
+    private val View.fadedAlpha: Float
+        get() = alpha * if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) transitionAlpha else hiddenTransitionAlpha(this)
+
+    /** Below API 29 the getter is hidden but present, as androidx.transition relied on. */
+    private val transitionAlphaGetter: Method? by lazy {
+        runCatching { View::class.java.getMethod("getTransitionAlpha") }.getOrNull()
+    }
+
+    private fun hiddenTransitionAlpha(view: View): Float =
+        transitionAlphaGetter?.let { runCatching { it.invoke(view) as Float }.getOrNull() } ?: 1f
 
     private val invalidateOnLayout =
         View.OnLayoutChangeListener { v, l, t, r, b, oldL, oldT, oldR, oldB ->
