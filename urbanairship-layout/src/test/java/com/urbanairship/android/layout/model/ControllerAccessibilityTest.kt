@@ -1,7 +1,6 @@
 /* Copyright Airship and Contributors */
 package com.urbanairship.android.layout.model
 
-import android.app.Activity
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
@@ -17,6 +16,7 @@ import com.urbanairship.android.layout.environment.ModelEnvironment
 import com.urbanairship.android.layout.environment.ViewEnvironment
 import com.urbanairship.android.layout.info.ViewInfo
 import com.urbanairship.android.layout.ui.LayoutViewModel
+import com.urbanairship.android.layout.util.TestActivityRule
 import com.urbanairship.json.JsonValue
 import io.mockk.every
 import io.mockk.mockk
@@ -33,9 +33,9 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 
@@ -43,6 +43,9 @@ import org.robolectric.Shadows.shadowOf
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 public class ControllerAccessibilityTest {
+
+    @get:Rule
+    internal val activities = TestActivityRule()
 
     private val testDispatcher = StandardTestDispatcher()
     private val testScope = TestScope(testDispatcher)
@@ -224,7 +227,7 @@ public class ControllerAccessibilityTest {
         val info = ViewInfo.viewInfoFromJson(JsonValue.parseString(json).requireMap())
         val view = LayoutViewModel().getOrCreateModel(info, environment)
             .createView(ApplicationProvider.getApplicationContext(), viewEnv, null)
-        Robolectric.buildActivity(Activity::class.java).setup().get()
+        activities.start()
             .setContentView(FrameLayout(view.context).apply { addView(view) })
         repeat(4) {
             shadowOf(Looper.getMainLooper()).idle()

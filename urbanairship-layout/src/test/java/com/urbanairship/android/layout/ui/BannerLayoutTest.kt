@@ -2,7 +2,6 @@
 
 package com.urbanairship.android.layout.ui
 
-import android.app.Activity
 import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.test.core.app.ApplicationProvider
@@ -13,6 +12,7 @@ import com.urbanairship.android.layout.display.DisplayArgs
 import com.urbanairship.android.layout.environment.ThomasActionRunner
 import com.urbanairship.android.layout.event.ReportingEvent
 import com.urbanairship.android.layout.info.LayoutInfo
+import com.urbanairship.android.layout.util.TestActivityRule
 import com.urbanairship.app.ActivityMonitor
 import com.urbanairship.app.ApplicationListener
 import com.urbanairship.json.JsonValue
@@ -28,15 +28,18 @@ import junit.framework.TestCase.assertNull
 import junit.framework.TestCase.assertTrue
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 
 @RunWith(AndroidJUnit4::class)
 public class BannerLayoutTest {
 
+    @get:Rule
+    internal val activities = TestActivityRule()
+
     private val activity: ComponentActivity =
-        Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
+        activities.start(ComponentActivity::class.java)
 
     private val viewInstanceId = UUID.randomUUID().toString()
 
@@ -102,7 +105,7 @@ public class BannerLayoutTest {
 
     @Test
     public fun testMakeViewReturnsNullForNonLifecycleOwnerActivity() {
-        val plainActivity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val plainActivity = activities.start()
         val layout = bannerLayout(context = plainActivity)
         assertNull(layout.makeView())
     }

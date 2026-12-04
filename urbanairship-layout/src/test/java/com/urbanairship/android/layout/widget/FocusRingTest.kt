@@ -1,7 +1,6 @@
 /* Copyright Airship and Contributors */
 package com.urbanairship.android.layout.widget
 
-import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -17,12 +16,13 @@ import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.RecyclerView
 import androidx.test.platform.app.InstrumentationRegistry
 import com.urbanairship.android.layout.R
+import com.urbanairship.android.layout.util.TestActivityRule
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 
@@ -30,7 +30,10 @@ import org.robolectric.Shadows.shadowOf
 @RunWith(RobolectricTestRunner::class)
 public class FocusRingTest {
 
-    private val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+    @get:Rule
+    internal val activities = TestActivityRule()
+
+    private val activity = activities.start()
     private val root = FrameLayout(activity)
 
     private val density get() = activity.resources.displayMetrics.density

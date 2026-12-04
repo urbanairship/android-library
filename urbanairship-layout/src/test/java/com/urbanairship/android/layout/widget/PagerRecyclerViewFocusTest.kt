@@ -1,7 +1,6 @@
 /* Copyright Airship and Contributors */
 package com.urbanairship.android.layout.widget
 
-import android.app.Activity
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
@@ -12,6 +11,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.urbanairship.android.layout.environment.ViewEnvironment
 import com.urbanairship.android.layout.model.AnyModel
 import com.urbanairship.android.layout.model.PagerModel
+import com.urbanairship.android.layout.util.TestActivityRule
 import io.mockk.every
 import io.mockk.mockk
 import java.time.Duration
@@ -22,16 +22,19 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 
 @RunWith(RobolectricTestRunner::class)
 public class PagerRecyclerViewFocusTest {
 
-    private val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+    @get:Rule
+    internal val activities = TestActivityRule()
+
+    private val activity = activities.start()
     private val hostButton = focusableButton()
 
     @Before

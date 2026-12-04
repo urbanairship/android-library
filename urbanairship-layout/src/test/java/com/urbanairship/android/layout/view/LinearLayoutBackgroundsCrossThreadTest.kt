@@ -6,11 +6,12 @@ import android.os.Looper
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.test.core.app.ApplicationProvider
+import com.urbanairship.android.layout.util.TestActivityRule
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.RobolectricTestRunner
 import java.util.concurrent.atomic.AtomicReference
@@ -37,15 +38,15 @@ import java.util.concurrent.atomic.AtomicReference
 @RunWith(RobolectricTestRunner::class)
 public class LinearLayoutBackgroundsCrossThreadTest {
 
+    @get:Rule
+    internal val activities = TestActivityRule()
+
     private val context: Context = ApplicationProvider.getApplicationContext()
 
     @Test
     public fun postInvalidateFromABackgroundThreadSchedulesWorkOnTheMainThread() {
         val view = View(context)
-        val activity = Robolectric.buildActivity(ComponentActivity::class.java).let { controller ->
-            controller.get().setContentView(view)
-            controller.setup().get()
-        }
+        val activity = activities.start(ComponentActivity::class.java) { it.setContentView(view) }
         // The initial attach/setup already ran one traversal; drain it so the scheduler below
         // starts from a clean baseline.
         shadowOf(Looper.getMainLooper()).idle()
@@ -85,10 +86,7 @@ public class LinearLayoutBackgroundsCrossThreadTest {
         // schedules something, from any thread, which is exactly the guarantee invalidate()
         // does not make.
         val view = View(context)
-        val activity = Robolectric.buildActivity(ComponentActivity::class.java).let { controller ->
-            controller.get().setContentView(view)
-            controller.setup().get()
-        }
+        val activity = activities.start(ComponentActivity::class.java) { it.setContentView(view) }
         shadowOf(Looper.getMainLooper()).idle()
 
         val error = AtomicReference<Throwable?>(null)

@@ -19,6 +19,7 @@ import com.urbanairship.android.layout.info.StackImageViewInfo
 import com.urbanairship.android.layout.model.ModelProperties
 import com.urbanairship.android.layout.model.StackImageButtonModel
 import com.urbanairship.android.layout.model.StackImageViewModel
+import com.urbanairship.android.layout.util.TestActivityRule
 import com.urbanairship.images.ImageLoader
 import com.urbanairship.images.ImageRequestOptions
 import com.urbanairship.json.JsonValue
@@ -29,9 +30,9 @@ import io.mockk.unmockkObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.GraphicsMode
@@ -41,7 +42,10 @@ import org.robolectric.annotation.GraphicsMode
 @RunWith(RobolectricTestRunner::class)
 public class StackImageScaleTest {
 
-    private val activity: Activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+    @get:Rule
+    internal val activities = TestActivityRule()
+
+    private val activity: Activity = activities.start()
     private val context: Context = activity
     private val viewEnvironment: ViewEnvironment = mockk(relaxed = true) {
         every { imageCache() } returns null

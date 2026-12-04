@@ -1,7 +1,6 @@
 /* Copyright Airship and Contributors */
 package com.urbanairship.android.layout.view
 
-import android.app.Activity
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
@@ -19,6 +18,7 @@ import com.urbanairship.android.layout.model.LinearLayoutModel
 import com.urbanairship.android.layout.model.PagerController
 import com.urbanairship.android.layout.model.PagerModel
 import com.urbanairship.android.layout.ui.LayoutViewModel
+import com.urbanairship.android.layout.util.TestActivityRule
 import com.urbanairship.android.layout.util.UI_TEST_RANDOM_SEED
 import com.urbanairship.android.layout.util.randomShuffleSeed
 import com.urbanairship.images.ImageLoader
@@ -36,9 +36,9 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 
@@ -46,6 +46,9 @@ import org.robolectric.Shadows.shadowOf
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 public class LinearLayoutOrderTest {
+
+    @get:Rule
+    internal val activities = TestActivityRule()
 
     private val testDispatcher = StandardTestDispatcher()
     private val testScope = TestScope(testDispatcher)
@@ -279,7 +282,7 @@ public class LinearLayoutOrderTest {
         val info = ViewInfo.viewInfoFromJson(JsonValue.parseString(json).requireMap())
         val view = LayoutViewModel().getOrCreateModel(info, environment())
             .createView(ApplicationProvider.getApplicationContext(), viewEnv, null)
-        Robolectric.buildActivity(Activity::class.java).setup().get()
+        activities.start()
             .setContentView(FrameLayout(view.context).apply { addView(view) })
         testDispatcher.scheduler.advanceUntilIdle()
         return view

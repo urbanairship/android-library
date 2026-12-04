@@ -1,7 +1,6 @@
 /* Copyright Airship and Contributors */
 package com.urbanairship.android.layout.view
 
-import android.app.Activity
 import android.os.Looper
 import android.view.Gravity
 import android.view.KeyEvent
@@ -13,22 +12,26 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import com.urbanairship.android.layout.environment.ViewEnvironment
 import com.urbanairship.android.layout.model.PagerModel
+import com.urbanairship.android.layout.util.TestActivityRule
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 
 @RunWith(RobolectricTestRunner::class)
 public class ScenePagerKeysTest {
 
-    private val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+    @get:Rule
+    internal val activities = TestActivityRule()
+
+    private val activity = activities.start()
     private val viewEnvironment: ViewEnvironment = mockk(relaxed = true)
     private val pagerModel = pagerModel()
     private val root = FrameLayout(activity)
