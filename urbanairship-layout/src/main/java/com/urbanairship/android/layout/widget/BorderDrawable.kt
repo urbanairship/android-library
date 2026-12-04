@@ -16,9 +16,10 @@ import android.os.Build
  * Draws a border stroke and the fill inside it.
  *
  * The fill stops at the stroke's inner edge, so a translucent stroke is drawn over what is behind the view
- * rather than over the fill. Under an opaque stroke the fill runs to the outer edge instead, so the page can't
- * show through where the fill's and the stroke's antialiased edges meet. Corners follow the shape [clipInsideStroke] and the view's outline use, where
- * `Path.addRoundRect` scales overrunning radii down together, as CSS does; `MaterialShapeDrawable` clamps
+ * rather than over the fill. Under an opaque stroke the fill runs to the outer edge instead, so the page
+ * can't show through where the fill's and the stroke's antialiased edges meet.
+ *
+ * Corners follow the shape [clipInsideStroke] and the view's outline use, where `Path.addRoundRect` scales overrunning radii down together, as CSS does; `MaterialShapeDrawable` clamps
  * them differently, so its stroke corners get clipped by the outline.
  *
  * @param outerRadii the outline's corner radii in pixels, top-left first, each as an x then a y; null for
