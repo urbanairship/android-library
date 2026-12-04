@@ -20,7 +20,9 @@ import com.urbanairship.audience.VariantAudience
 import com.urbanairship.automation.engine.PreparedScheduleInfo
 import com.urbanairship.automation.engine.VariantAudienceResult
 import com.urbanairship.experiment.ExperimentResult
+import com.urbanairship.android.layout.analytics.events.LayoutResolutionEvent
 import com.urbanairship.iam.InAppMessage
+import com.urbanairship.iam.InAppMessageDisplayedEvent
 import com.urbanairship.iam.content.Custom
 import com.urbanairship.iam.content.InAppMessageDisplayContent
 import com.urbanairship.json.JsonSerializable
@@ -42,6 +44,7 @@ import junit.framework.TestCase.assertNotNull
 import junit.framework.TestCase.assertNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -79,6 +82,7 @@ public class InAppMessageAnalyticsTest {
     private val clock = TestClock()
     private var event: LayoutEventData? = null
     private var displayHistory: MessageDisplayHistory? = null
+    private val displayedEvents = MutableSharedFlow<InAppMessageDisplayedEvent>(replay = 10)
 
     @Before
     public fun setup() {
@@ -306,6 +310,63 @@ public class InAppMessageAnalyticsTest {
     }
 
     @Test
+    public fun testDisplayEmitsDisplayedEvent(): TestResult = runTest {
+        val analytics = makeAnalytics()
+        analytics.recordEvent(InAppDisplayEvent(), null)
+
+        val expected = InAppMessageDisplayedEvent(
+            scheduleId = preparedInfo.scheduleId,
+            message = makeMessage(),
+            campaigns = preparedInfo.campaigns
+        )
+        assertEquals(listOf(expected), displayedEvents.replayCache)
+        assertEquals(jsonMapOf("key" to "value"), displayedEvents.replayCache.first().message.extras)
+    }
+
+    @Test
+    public fun testEachDisplayEmitsDisplayedEvent(): TestResult = runTest {
+        val analytics = makeAnalytics()
+        analytics.recordEvent(InAppDisplayEvent(), null)
+        analytics.recordEvent(InAppDisplayEvent(), null)
+
+        assertEquals(2, displayedEvents.replayCache.size)
+    }
+
+    @Test
+    public fun testDisplayedEventIgnoresReporting(): TestResult = runTest {
+        val analytics = makeAnalytics(isReportingEnabled = false)
+        analytics.recordEvent(InAppDisplayEvent(), null)
+
+        assertNull(event)
+        assertEquals(1, displayedEvents.replayCache.size)
+    }
+
+    @Test
+    public fun testAppDefinedDisplayedEventHasNoCampaigns(): TestResult = runTest {
+        val analytics = makeAnalytics(
+            source = InAppMessage.Source.APP_DEFINED,
+            preparedScheduleInfo = preparedInfo.copy(campaigns = null)
+        )
+        analytics.recordEvent(InAppDisplayEvent(), null)
+
+        val expected = InAppMessageDisplayedEvent(
+            scheduleId = preparedInfo.scheduleId,
+            message = makeMessage(source = InAppMessage.Source.APP_DEFINED),
+            campaigns = null
+        )
+        assertEquals(listOf(expected), displayedEvents.replayCache)
+    }
+
+    @Test
+    public fun testOtherEventsDoNotEmitDisplayedEvent(): TestResult = runTest {
+        val analytics = makeAnalytics()
+        analytics.recordEvent(TestInAppEvent(), null)
+        analytics.recordEvent(LayoutResolutionEvent.interrupted(), null)
+
+        assertEquals(emptyList<InAppMessageDisplayedEvent>(), displayedEvents.replayCache)
+    }
+
+    @Test
     public fun testDisplayUpdatesHistory(): TestResult = runTest {
         val analytics = makeAnalytics(
             source = InAppMessage.Source.LEGACY_PUSH,
@@ -452,19 +513,28 @@ public class InAppMessageAnalyticsTest {
     ): InAppMessageAnalytics {
         return InAppMessageAnalytics(
             preparedScheduleInfo = preparedScheduleInfo,
-            message = InAppMessage(
-                name = "name",
-                displayContent = InAppMessageDisplayContent.CustomContent(Custom(JsonValue.wrap("custom"))),
-                source = source,
-                renderedLocale = jsonMapOf("US" to "en-US").toJsonValue(),
-                isReportingEnabled = isReportingEnabled
-            ),
+            message = makeMessage(source, isReportingEnabled),
             eventRecorder = eventRecorder,
             displayImpressionRule = displayImpressionRule,
             historyStore = historyStore,
             displayHistory = displayHistory,
+            displayedEvents = displayedEvents,
             clock = clock,
             dispatcher = testDispatcher
+        )
+    }
+
+    private fun makeMessage(
+        source: InAppMessage.Source = InAppMessage.Source.REMOTE_DATA,
+        isReportingEnabled: Boolean? = null
+    ): InAppMessage {
+        return InAppMessage(
+            name = "name",
+            displayContent = InAppMessageDisplayContent.CustomContent(Custom(JsonValue.wrap("custom"))),
+            source = source,
+            extras = jsonMapOf("key" to "value"),
+            renderedLocale = jsonMapOf("US" to "en-US").toJsonValue(),
+            isReportingEnabled = isReportingEnabled
         )
     }
 }

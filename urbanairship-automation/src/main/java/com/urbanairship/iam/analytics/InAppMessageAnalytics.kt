@@ -14,6 +14,7 @@ import com.urbanairship.android.layout.analytics.MessageDisplayHistoryStoreInter
 import com.urbanairship.android.layout.reporting.LayoutData
 import com.urbanairship.automation.engine.PreparedScheduleInfo
 import com.urbanairship.iam.InAppMessage
+import com.urbanairship.iam.InAppMessageDisplayedEvent
 import com.urbanairship.android.layout.analytics.events.InAppDisplayEvent
 import com.urbanairship.android.layout.analytics.events.LayoutEvent
 import com.urbanairship.android.layout.analytics.makeContext
@@ -28,6 +29,7 @@ import java.util.UUID
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -40,6 +42,8 @@ internal interface InAppMessageAnalyticsInterface: LayoutMessageAnalyticsInterfa
 
 internal class InAppMessageAnalytics private constructor(
     private val preparedScheduleInfo: PreparedScheduleInfo,
+    private val message: InAppMessage,
+    private val displayedEvents: MutableSharedFlow<InAppMessageDisplayedEvent>,
     private val messageId: LayoutEventMessageId,
     private val source: LayoutEventSource,
     private val renderedLocale: JsonValue?,
@@ -59,10 +63,13 @@ internal class InAppMessageAnalytics private constructor(
                 historyStore: MessageDisplayHistoryStoreInterface,
                 displayImpressionRule: InAppDisplayImpressionRule,
                 displayHistory: MessageDisplayHistory,
+                displayedEvents: MutableSharedFlow<InAppMessageDisplayedEvent>,
                 clock: Clock = Clock.DEFAULT_CLOCK,
                 dispatcher: CoroutineDispatcher = AirshipDispatchers.newSerialDispatcher()) :
             this(
                 preparedScheduleInfo = preparedScheduleInfo,
+                message = message,
+                displayedEvents = displayedEvents,
                 messageId = makeMessageId(message, preparedScheduleInfo.scheduleId, preparedScheduleInfo.campaigns, preparedScheduleInfo.sendMetadata),
                 source = makeEventSource(message),
                 renderedLocale = message.renderedLocale,
@@ -153,6 +160,15 @@ internal class InAppMessageAnalytics private constructor(
             scope.launch {
                 historyStore.set(displayHistory.value, preparedScheduleInfo.scheduleId)
             }
+
+            // Ahead of the reporting check: apps get displays even when reporting is off.
+            displayedEvents.tryEmit(
+                InAppMessageDisplayedEvent(
+                    scheduleId = preparedScheduleInfo.scheduleId,
+                    message = message,
+                    campaigns = preparedScheduleInfo.campaigns
+                )
+            )
         }
 
         if (!isReportingEnabled) {

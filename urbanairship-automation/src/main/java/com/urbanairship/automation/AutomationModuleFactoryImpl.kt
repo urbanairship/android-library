@@ -232,7 +232,11 @@ public class AutomationModuleFactoryImpl : AutomationModuleFactory {
 
         val automation = InAppAutomation(
             engine = engine,
-            inAppMessaging = InAppMessaging(messageExecutor, messagePreparer),
+            inAppMessaging = InAppMessaging(
+                executor = messageExecutor,
+                preparer = messagePreparer,
+                messageDisplayedEvents = analyticsFactory.messageDisplayedEvents
+            ),
             legacyInAppMessaging = LegacyInAppMessaging(
                 context = context,
                 pushManager = pushManager,
