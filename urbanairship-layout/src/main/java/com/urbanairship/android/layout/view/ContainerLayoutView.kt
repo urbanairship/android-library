@@ -66,6 +66,8 @@ internal class ContainerLayoutView(
     private var marginsBuiltRtl: Boolean? = null
     private val constraintBuilder = ConstraintSetBuilder.newBuilder(context)
     private val frameMargins = SparseArray<Margin>()
+    // frameId -> the item's declared size, for which axes hug and so may need their margins held.
+    private val frameSizes = SparseArray<Size>()
     // frameId -> aspectRatio for height-auto items with a declared width. A percent width is solved
     // with the other percent items; onMeasure derives the height from it here rather than leaving it
     // to the constraint set's dimension ratio, which resolves against the container height instead.
@@ -192,9 +194,10 @@ internal class ContainerLayoutView(
             .position(info.position, frameId)
             .size(info.size, frameId)
             .margin(info.margin, frameId)
-
         frameSafeAreaModes.put(frameId, info.safeAreaModes)
         frameMargins.put(frameId, info.margin ?: Margin.NONE)
+        frameSizes.put(frameId, info.size)
+        holdMargins(frameId, Insets.NONE)
         itemDeclarations.add(info.size to itemView)
 
         // Track items that need the 2-pass height fix (declared width + auto height + ratio). A
@@ -724,6 +727,7 @@ internal class ContainerLayoutView(
             val sidesFlipped = respected != Insets.NONE && marginsBuiltRtl != isRtl
             if (respected != margined || sidesFlipped) {
                 constraintBuilder.margin(frameMargins[child.id], respected, isRtl, child.id)
+                holdMargins(child.id, respected)
                 frameInsetMargins.put(child.id, respected)
                 constraintsChanged = true
             }
@@ -731,6 +735,31 @@ internal class ContainerLayoutView(
         if (constraintsChanged) {
             constraintBuilder.build().applyTo(this)
         }
+    }
+
+    /**
+     * Caps each `auto` axis of a frame at the room its margins leave, where it has margins on that axis and
+     * content that can shrink along it.
+     *
+     * A plain WRAP_CONTENT ignores its margins, so a scroll taller than the room runs into a respected inset.
+     * Content that can't shrink, such as a label, overflows centred instead, as on iOS; capped, it would be
+     * clipped from the top. Capping also re-measures the content at exactly its own length, which an auto stack
+     * sharing its length among percentage items reads as a stated one, so the cap is left off where it holds
+     * nothing.
+     *
+     * @param frameId the item frame.
+     * @param respected the respected insets its margins carry.
+     */
+    private fun holdMargins(frameId: Int, respected: Insets) {
+        val size = frameSizes[frameId] ?: return
+        val margin = frameMargins[frameId] ?: Margin.NONE
+        val px = { dp: Int -> ResourceUtils.dpToPx(context, dp).toInt() }
+        val across = px(margin.start + margin.end) + respected.left + respected.right
+        val down = px(margin.top + margin.bottom) + respected.top + respected.bottom
+        val content = (findViewById<ViewGroup>(frameId)?.getChildAt(0) as? ShrinkableView)
+        val shrinks = { horizontal: Boolean -> content?.isShrinkable(horizontal) == true }
+        constraintBuilder.constraints.constrainedWidth(frameId, size.width.isAuto && across > 0 && shrinks(true))
+        constraintBuilder.constraints.constrainedHeight(frameId, size.height.isAuto && down > 0 && shrinks(false))
     }
 
     /** The frame carrying one item's declared size. See [ItemWrapper]. */

@@ -85,8 +85,11 @@ public class ConstrainedViewDelegate internal constructor(
                 maxHeight += view.paddingTop + view.paddingBottom
             }
 
-            val constrainedWidth = constrainDimension(size.minWidth, size.maxWidth, widthMeasureSpec, maxWidth)
-            val constrainedHeight = constrainDimension(size.minHeight, size.maxHeight, heightMeasureSpec, maxHeight)
+            val margins = view.layoutParams as? MarginLayoutParams
+            val widthMargins = margins?.let { it.leftMargin + it.rightMargin } ?: 0
+            val heightMargins = margins?.let { it.topMargin + it.bottomMargin } ?: 0
+            val constrainedWidth = constrainDimension(size.minWidth, size.maxWidth, widthMeasureSpec, maxWidth, widthMargins)
+            val constrainedHeight = constrainDimension(size.minHeight, size.maxHeight, heightMeasureSpec, maxHeight, heightMargins)
 
             widthMeasureSpec = MeasureSpec.makeMeasureSpec(constrainedWidth, MeasureSpec.EXACTLY)
             heightMeasureSpec = MeasureSpec.makeMeasureSpec(constrainedHeight, MeasureSpec.EXACTLY)
@@ -95,29 +98,41 @@ public class ConstrainedViewDelegate internal constructor(
         superMeasurer.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 
+    /**
+     * Returns [measuredMaxSize] held between [min] and [max], or the spec's length if it is exact.
+     *
+     * An exact spec is the frame the parent already resolved, bounds included, so bounding it again
+     * would shrink the content inside the frame: `max_width: 50%` would take half of the half. A
+     * percentage bound on an offered spec is a share of it with the frame's own [margins] out:
+     * `min_height: 50%` with 20 above and below in an 800 parent is 360.
+     *
+     * @param min the lower bound, if any.
+     * @param max the upper bound, if any.
+     * @param measureSpec the spec the parent offered along this axis.
+     * @param measuredMaxSize the length the content asks for.
+     * @param margins the frame's margins along this axis, in pixels.
+     * @return the bounded length, in pixels.
+     */
     private fun constrainDimension(
-        min: ConstrainedDimension?, max: ConstrainedDimension?, measureSpec: Int, measuredMaxSize: Int
+        min: ConstrainedDimension?, max: ConstrainedDimension?, measureSpec: Int, measuredMaxSize: Int, margins: Int
     ): Int {
         val view = weakView.get() ?: return measuredMaxSize
         val specSize = MeasureSpec.getSize(measureSpec)
-        val isExact = MeasureSpec.getMode(measureSpec) == MeasureSpec.EXACTLY
+        if (MeasureSpec.getMode(measureSpec) == MeasureSpec.EXACTLY) return specSize
 
         var constrainedDimension = measuredMaxSize
         if (min != null) {
             val minSize = when (min.type) {
-                ConstrainedDimensionType.PERCENT -> if (specSize > 0) (specSize * min.getFloat()).toInt() else Int.MIN_VALUE
+                ConstrainedDimensionType.PERCENT -> if (specSize > 0) share(specSize, min, margins) else Int.MIN_VALUE
                 ConstrainedDimensionType.ABSOLUTE -> dpToPx(view.context, min.getInt()).toInt()
             }
-
-            // An exact size the parent already resolved wins over the minimum, or the content outgrows the view.
-            val reachableMin = if (isExact) minOf(minSize, specSize) else minSize
-            if (constrainedDimension < reachableMin) {
-                constrainedDimension = reachableMin
+            if (constrainedDimension < minSize) {
+                constrainedDimension = minSize
             }
         }
         if (max != null) {
             val maxSize = when (max.type) {
-                ConstrainedDimensionType.PERCENT ->  if (specSize > 0) (specSize * max.getFloat()).toInt() else Int.MAX_VALUE
+                ConstrainedDimensionType.PERCENT -> if (specSize > 0) share(specSize, max, margins) else Int.MAX_VALUE
                 ConstrainedDimensionType.ABSOLUTE -> dpToPx(view.context, max.getInt()).toInt()
             }
 
@@ -127,4 +142,7 @@ public class ConstrainedViewDelegate internal constructor(
         }
         return constrainedDimension
     }
+
+    private fun share(specSize: Int, bound: ConstrainedDimension, margins: Int): Int =
+        ((specSize * bound.getFloat()).toInt() - margins).coerceAtLeast(0)
 }

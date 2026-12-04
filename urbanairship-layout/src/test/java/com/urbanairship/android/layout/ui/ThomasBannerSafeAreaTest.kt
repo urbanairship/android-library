@@ -2,11 +2,14 @@
 package com.urbanairship.android.layout.ui
 
 import android.app.Activity
+import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
 import android.widget.FrameLayout
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
@@ -38,6 +41,8 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -294,6 +299,60 @@ public class ThomasBannerSafeAreaTest {
     }
 
     @Test
+    public fun testAMarginCountsTowardARespectedInsetInTheWindow() {
+        val banner = banner(
+            """"safe_area_insets": {"type": "all", "mode": "respect"}, "size_relative_to": {"type": "window"},
+               "margin": {"top": 10, "bottom": 0, "start": 30, "end": 5}"""
+        )
+
+        assertEquals("a margin inside the inset ends at the inset", 50, frame(banner).top)
+        assertEquals("a margin past the inset is the margin alone", 30, frame(banner).left)
+        assertEquals(290, frame(banner).right)
+    }
+
+    @Test
+    public fun testAMarginCountsTowardTheRespectedInsetOnItsPhysicalSideRightToLeft() {
+        val banner = banner(
+            """"safe_area_insets": {"type": "all", "mode": "respect"}, "size_relative_to": {"type": "window"},
+               "margin": {"top": 0, "bottom": 0, "start": 30, "end": 5}""",
+            rtl = true
+        )
+
+        assertEquals("the end margin sits inside the left inset", 20, frame(banner).left)
+        assertEquals("the start margin is past the right inset", 270, frame(banner).right)
+    }
+
+    @Test
+    public fun testABottomBannerKeepsItsMarginAboveTheKeyboard() {
+        val withKeyboard = WindowInsetsCompat.Builder()
+            .setInsets(WindowInsetsCompat.Type.systemBars(), bars)
+            .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, 300))
+            .build()
+        every { ViewCompat.getRootWindowInsets(any()) } returns withKeyboard
+
+        val banner = banner(
+            """"safe_area_insets": {"type": "all", "mode": "respect"}, "size_relative_to": {"type": "window"},
+               "margin": {"top": 0, "bottom": 16, "start": 0, "end": 0}""",
+            withKeyboard,
+            vertical = "bottom"
+        )
+
+        assertEquals(316, banner.height - frame(banner).bottom)
+    }
+
+    @Test
+    public fun testAMarginIsAddedToTheInsetInTheSafeArea() {
+        val banner = banner(
+            """"safe_area_insets": {"type": "all", "mode": "respect"}, "size_relative_to": {"type": "safe_area"},
+               "margin": {"top": 10, "bottom": 0, "start": 30, "end": 5}"""
+        )
+
+        assertEquals(60, frame(banner).top)
+        assertEquals(50, frame(banner).left)
+        assertEquals(285, frame(banner).right)
+    }
+
+    @Test
     public fun testCascadeInTheSafeAreaIsPlacedInsideItAndHandsNothingThere() {
         val banner = banner(""""safe_area_insets": {"type": "per_edge", "top": "cascade", "bottom": "respect", "start": "respect", "end": "respect"}""")
 
@@ -480,5 +539,39 @@ public class ThomasBannerSafeAreaTest {
             150,
             frame(banner(""""ignore_safe_area": false, "size_relative_to": {"type": "window"}""", size = half)).width
         )
+    }
+
+    @Test
+    public fun testRemovingABannerHidesTheKeyboardItsInputRaised() {
+        val banner = banner(""""ignore_safe_area": false""", vertical = "bottom")
+        val input = EditText(banner.context)
+        (frame(banner) as ViewGroup).addView(input)
+        val imm = showKeyboardFor(input)
+
+        (banner.parent as ViewGroup).removeView(banner)
+
+        assertFalse(shadowOf(imm).isSoftInputVisible)
+    }
+
+    @Test
+    public fun testRemovingABannerLeavesTheKeyboardOfAnInputOutsideIt() {
+        val banner = banner(""""ignore_safe_area": false""", vertical = "bottom")
+        val host = banner.parent as ViewGroup
+        val input = EditText(banner.context)
+        host.addView(input)
+        val imm = showKeyboardFor(input)
+
+        host.removeView(banner)
+
+        assertTrue(shadowOf(imm).isSoftInputVisible)
+    }
+
+    private fun showKeyboardFor(input: EditText): InputMethodManager {
+        settle()
+        input.requestFocus()
+        val imm = input.context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        imm.showSoftInput(input, 0)
+        assertTrue(shadowOf(imm).isSoftInputVisible)
+        return imm
     }
 }
