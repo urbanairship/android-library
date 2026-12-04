@@ -16,7 +16,8 @@ import android.os.Build
  * Draws a border stroke and the fill inside it.
  *
  * The fill stops at the stroke's inner edge, so a translucent stroke is drawn over what is behind the view
- * rather than over the fill. Corners follow the shape [clipInsideStroke] and the view's outline use, where
+ * rather than over the fill. Under an opaque stroke the fill runs to the outer edge instead, so the page can't
+ * show through where the fill's and the stroke's antialiased edges meet. Corners follow the shape [clipInsideStroke] and the view's outline use, where
  * `Path.addRoundRect` scales overrunning radii down together, as CSS does; `MaterialShapeDrawable` clamps
  * them differently, so its stroke corners get clipped by the outline.
  *
@@ -39,6 +40,7 @@ internal class BorderDrawable(
     private var strokeColor = strokeColors?.defaultColor ?: Color.TRANSPARENT
     private var drawableAlpha = 255
     private val inner = Path()
+    private val outer = Path()
     private val ring = Path()
 
     override fun draw(canvas: Canvas) {
@@ -51,12 +53,18 @@ internal class BorderDrawable(
         inner.rewind()
         if (right - left > 2 * stroke && bottom - top > 2 * stroke) {
             addBox(inner, left + stroke, top + stroke, right - stroke, bottom - stroke, stroke)
-            if (fillColors != null) canvas.drawPath(inner, fillPaint.withColor(fillColor))
+        }
+        outer.rewind()
+        addBox(outer, left, top, right, bottom, 0f)
+
+        val hasStroke = strokeColors != null && strokePx > 0
+        if (fillColors != null) {
+            val strokeIsOpaque = hasStroke && Color.alpha(strokeColor) == 255 && drawableAlpha == 255
+            canvas.drawPath(if (strokeIsOpaque) outer else inner, fillPaint.withColor(fillColor))
         }
 
-        if (strokeColors == null || strokePx <= 0) return
-        ring.rewind()
-        addBox(ring, left, top, right, bottom, 0f)
+        if (!hasStroke) return
+        ring.set(outer)
         ring.op(inner, Path.Op.DIFFERENCE)
         canvas.drawPath(ring, strokePaint.withColor(strokeColor))
     }

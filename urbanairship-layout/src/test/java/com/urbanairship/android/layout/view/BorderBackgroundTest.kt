@@ -19,6 +19,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.GraphicsMode
+import kotlin.math.hypot
 import com.urbanairship.android.layout.property.Color as ThomasColor
 
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -33,6 +34,20 @@ public class BorderBackgroundTest {
         LayoutUtils.applyBorderAndBackground(view, null, border(), thomasColor("#FFFF00", 1.0))
 
         assertStrokeOverNothing(draw(view))
+    }
+
+    @Test
+    public fun testAnOpaqueStrokeLeavesNoGapAroundTheFill() {
+        val view = View(context)
+        LayoutUtils.applyBorderAndBackground(view, null, border(strokeAlpha = 255), thomasColor("#FFFFFF", 1.0))
+        val pixels = draw(view)
+
+        val centre = BOX / 2f
+        for (x in 0 until BOX) for (y in 0 until BOX) {
+            if (hypot(x + 0.5f - centre, y + 0.5f - centre) < centre - 1) {
+                assertEquals("pixel ($x, $y)", 255, Color.alpha(pixels.getPixel(x, y)))
+            }
+        }
     }
 
     @Test
@@ -84,7 +99,8 @@ public class BorderBackgroundTest {
         return Bitmap.createBitmap(BOX, BOX, Bitmap.Config.ARGB_8888).also { view.draw(Canvas(it)) }
     }
 
-    private fun border() = Border(radius = BOX / 2, strokeWidth = STROKE, strokeColor = thomasColor("#FF0000", STROKE_ALPHA / 255.0))
+    private fun border(strokeAlpha: Int = STROKE_ALPHA) =
+        Border(radius = BOX / 2, strokeWidth = STROKE, strokeColor = thomasColor("#FF0000", strokeAlpha / 255.0))
 
     private fun thomasColor(hex: String, alpha: Double): ThomasColor = ThomasColor.fromJson(
         JsonValue.parseString("""{ "default": { "hex": "$hex", "alpha": $alpha } }""")
