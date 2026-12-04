@@ -8,12 +8,15 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.os.Build
 import android.view.View
+import android.view.ViewTreeObserver
 import androidx.annotation.ColorInt
 import androidx.annotation.MainThread
 import com.urbanairship.android.layout.R
 import com.urbanairship.android.layout.property.Border
 import com.urbanairship.android.layout.property.Shadow
+import java.lang.reflect.Method
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
@@ -97,13 +100,54 @@ internal object BoxShadowPainter {
             if (target.visibility != View.VISIBLE) return
             x += target.left + target.translationX
             y += target.top + target.translationY
-            alpha *= target.alpha
+            alpha *= target.fadedAlpha
 
             (target.getTag(R.id.ua_box_shadow) as? BoxShadowSpec)
                 ?.draw(canvas, x, y, target.width, target.height, alpha)
             target = (target as? ShadowPassThrough)?.shadowContent ?: return
         }
     }
+
+    /**
+     * Redraws [view]'s shadow each frame an animation moves or fades the view, as a transition
+     * does; [apply] only follows layout, and a translation or alpha change alone doesn't redraw
+     * the container.
+     *
+     * @param view The view whose container draws its shadow.
+     */
+    @MainThread
+    fun followAnimations(view: View) {
+        var drawnX = view.translationX
+        var drawnY = view.translationY
+        var drawnAlpha = view.fadedAlpha
+        val onPreDraw = ViewTreeObserver.OnPreDrawListener {
+            if (view.translationX != drawnX || view.translationY != drawnY || view.fadedAlpha != drawnAlpha) {
+                drawnX = view.translationX
+                drawnY = view.translationY
+                drawnAlpha = view.fadedAlpha
+                invalidateHost(view)
+            }
+            true
+        }
+        // Registered only while attached, so a frame that's replaced stops being watched.
+        view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = v.viewTreeObserver.addOnPreDrawListener(onPreDraw)
+            override fun onViewDetachedFromWindow(v: View) = v.viewTreeObserver.removeOnPreDrawListener(onPreDraw)
+        })
+        if (view.isAttachedToWindow) view.viewTreeObserver.addOnPreDrawListener(onPreDraw)
+    }
+
+    /** The view's alpha times the `transitionAlpha` a framework `Fade` animates, which `alpha` leaves out. */
+    private val View.fadedAlpha: Float
+        get() = alpha * if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) transitionAlpha else hiddenTransitionAlpha(this)
+
+    /** Below API 29 the getter is hidden but present, as androidx.transition relied on. */
+    private val transitionAlphaGetter: Method? by lazy {
+        runCatching { View::class.java.getMethod("getTransitionAlpha") }.getOrNull()
+    }
+
+    private fun hiddenTransitionAlpha(view: View): Float =
+        transitionAlphaGetter?.let { runCatching { it.invoke(view) as Float }.getOrNull() } ?: 1f
 
     private val invalidateOnLayout =
         View.OnLayoutChangeListener { v, l, t, r, b, oldL, oldT, oldR, oldB ->

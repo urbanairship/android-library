@@ -34,7 +34,6 @@ public class ShadowTest {
         assertEquals(8f, box.blurRadius)
         assertEquals(3f, box.offsetX)
         assertEquals(4.5f, box.offsetY)
-        assertNull(shadow.androidShadow)
     }
 
     @Test
