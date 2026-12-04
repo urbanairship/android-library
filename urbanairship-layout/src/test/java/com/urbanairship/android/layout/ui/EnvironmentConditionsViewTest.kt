@@ -24,6 +24,7 @@ import com.urbanairship.android.layout.environment.LayoutState
 import com.urbanairship.android.layout.environment.ModelEnvironment
 import com.urbanairship.android.layout.environment.ViewEnvironment
 import com.urbanairship.android.layout.info.LayoutInfo
+import com.urbanairship.android.layout.util.TestActivityRule
 import com.urbanairship.images.ImageLoader
 import com.urbanairship.json.JsonValue
 import io.mockk.every
@@ -44,9 +45,9 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertSame
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -56,6 +57,9 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "mdpi")
 public class EnvironmentConditionsViewTest {
+
+    @get:Rule
+    internal val activities = TestActivityRule()
 
     private val testDispatcher = StandardTestDispatcher()
     private val testScope = TestScope(testDispatcher)
@@ -167,7 +171,7 @@ public class EnvironmentConditionsViewTest {
     @Test
     public fun testABannerMovesTheSameContentIntoAFrameForThePlacementTheConditionSelects() {
         val layout = LayoutInfo(JsonValue.parseString(BANNER).optMap())
-        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val activity = activities.start()
         val model = LayoutViewModel().getOrCreateModel(layout.view, environment(layout))
         val banner = ThomasBannerView(activity, model, layout.presentation as BannerPresentation, viewEnv)
         val host = FrameLayout(activity).apply {
@@ -213,7 +217,7 @@ public class EnvironmentConditionsViewTest {
      */
     private fun modal(seedFrame: Boolean, onRecreate: () -> Unit): Pair<ModalView, FrameLayout> {
         val layout = LayoutInfo(JsonValue.parseString(MODAL).optMap())
-        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val activity = activities.start()
         val environment = environment(layout)
         if (seedFrame) environment.seedEnvironment(activity.window.decorView, EnvironmentFrame(300, 600))
         val model = LayoutViewModel().getOrCreateModel(layout.view, environment)
@@ -259,7 +263,7 @@ public class EnvironmentConditionsViewTest {
     /** An embedded scene in a host [width] wide, whose `size` condition reads the frame's width. */
     private fun embedded(width: Int, scene: String = SCENE): Pair<ThomasEmbeddedView, FrameLayout> {
         val layout = LayoutInfo(JsonValue.parseString(scene).optMap())
-        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val activity = activities.start()
         val environment = ModelEnvironment(
             layoutState = LayoutState.EMPTY,
             reporter = mockk(relaxUnitFun = true),

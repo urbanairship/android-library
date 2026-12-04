@@ -1,7 +1,6 @@
 /* Copyright Airship and Contributors */
 package com.urbanairship.android.layout.widget
 
-import android.app.Activity
 import android.content.Context
 import android.os.Looper
 import android.view.View
@@ -12,12 +11,13 @@ import androidx.test.core.app.ApplicationProvider
 import com.urbanairship.android.layout.environment.ViewEnvironment
 import com.urbanairship.android.layout.model.AnyModel
 import com.urbanairship.android.layout.model.PagerModel
+import com.urbanairship.android.layout.util.TestActivityRule
 import io.mockk.every
 import io.mockk.mockk
 import org.junit.Assert.assertEquals
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import java.time.Duration
@@ -29,6 +29,9 @@ import java.time.Duration
  */
 @RunWith(RobolectricTestRunner::class)
 public class PagerRecyclerViewAutoHeightTest {
+
+    @get:Rule
+    internal val activities = TestActivityRule()
 
     private val context: Context = ApplicationProvider.getApplicationContext()
     private val viewEnvironment: ViewEnvironment = mockk(relaxed = true)
@@ -137,7 +140,7 @@ public class PagerRecyclerViewAutoHeightTest {
             .let { (it as ViewGroup).getChildAt(0) }
 
     private fun showInWindow(pager: PagerRecyclerView) {
-        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val activity = activities.start()
         activity.setContentView(FrameLayout(activity).apply {
             addView(pager, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         })

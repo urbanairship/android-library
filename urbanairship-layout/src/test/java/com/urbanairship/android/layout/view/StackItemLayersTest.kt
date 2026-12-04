@@ -23,6 +23,7 @@ import com.urbanairship.android.layout.model.ModelProperties
 import com.urbanairship.android.layout.property.Color as ThomasColor
 import com.urbanairship.android.layout.model.StackImageButtonModel
 import com.urbanairship.android.layout.model.StackImageViewModel
+import com.urbanairship.android.layout.util.TestActivityRule
 import com.urbanairship.android.layout.widget.CropImageButton
 import com.urbanairship.images.ImageLoader
 import com.urbanairship.images.ImageRequestOptions
@@ -36,9 +37,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.GraphicsMode
@@ -48,7 +49,10 @@ import org.robolectric.annotation.GraphicsMode
 @RunWith(RobolectricTestRunner::class)
 public class StackItemLayersTest {
 
-    private val activity: Activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+    @get:Rule
+    internal val activities = TestActivityRule()
+
+    private val activity: Activity = activities.start()
     private val context: Context = activity
     private val viewEnvironment: ViewEnvironment = mockk(relaxed = true) {
         every { imageCache() } returns null

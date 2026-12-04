@@ -1,7 +1,6 @@
 /* Copyright Airship and Contributors */
 package com.urbanairship.android.layout.view
 
-import android.app.Activity
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.graphics.Rect
@@ -20,6 +19,7 @@ import com.urbanairship.android.layout.environment.ThomasCapabilities
 import com.urbanairship.android.layout.environment.State
 import com.urbanairship.android.layout.info.ViewInfo
 import com.urbanairship.android.layout.ui.LayoutViewModel
+import com.urbanairship.android.layout.util.TestActivityRule
 import com.urbanairship.android.layout.util.UI_TEST_RANDOM_SEED
 import com.urbanairship.images.ImageLoader
 import com.urbanairship.json.JsonValue
@@ -46,9 +46,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -63,6 +63,9 @@ import org.robolectric.annotation.GraphicsMode
 @Config(qualifiers = "mdpi")
 @RunWith(RobolectricTestRunner::class)
 public class GridLayoutViewTest {
+
+    @get:Rule
+    internal val activities = TestActivityRule()
 
     private val testDispatcher = StandardTestDispatcher()
     private val testScope = TestScope(testDispatcher)
@@ -618,7 +621,7 @@ public class GridLayoutViewTest {
             """.trimIndent(),
             realEnvironment()
         ) as ViewGroup
-        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val activity = activities.start()
         activity.setContentView(FrameLayout(activity).apply { addView(grid) })
         nextFrame()
         nextFrame()
@@ -1221,7 +1224,7 @@ public class GridLayoutViewTest {
              ]}
             """.trimIndent()
         ).also { view ->
-            Robolectric.buildActivity(Activity::class.java).setup().get()
+            activities.start()
                 .setContentView(FrameLayout(view.context).apply { addView(view) })
         }
         layout(stack, width = 300)
@@ -1283,7 +1286,7 @@ public class GridLayoutViewTest {
     private fun stack(direction: String, items: List<String>): View = build(
         """{"type": "linear_layout", "direction": "$direction", "items": [${items.joinToString()}]}"""
     ).also { view ->
-        Robolectric.buildActivity(Activity::class.java).setup().get()
+        activities.start()
             .setContentView(FrameLayout(view.context).apply { addView(view) })
     }
 
@@ -1316,7 +1319,7 @@ public class GridLayoutViewTest {
             """.trimIndent(),
             environment
         ).also { view ->
-            Robolectric.buildActivity(Activity::class.java).setup().get()
+            activities.start()
                 .setContentView(FrameLayout(view.context).apply { addView(view) })
         } as ViewGroup
 

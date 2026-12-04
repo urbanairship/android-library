@@ -1,7 +1,6 @@
 /* Copyright Airship and Contributors */
 package com.urbanairship.android.layout.ui
 
-import android.app.Activity
 import android.graphics.drawable.ColorDrawable
 import android.os.Looper
 import android.view.View
@@ -13,6 +12,7 @@ import com.urbanairship.android.layout.environment.LayoutState
 import com.urbanairship.android.layout.environment.ModelEnvironment
 import com.urbanairship.android.layout.environment.ViewEnvironment
 import com.urbanairship.android.layout.info.LayoutInfo
+import com.urbanairship.android.layout.util.TestActivityRule
 import com.urbanairship.android.layout.widget.ConstrainedFrameLayout
 import com.urbanairship.images.ImageLoader
 import com.urbanairship.json.JsonValue
@@ -31,9 +31,9 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -44,6 +44,9 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "mdpi")
 public class ThomasBannerConfigurationTest {
+
+    @get:Rule
+    internal val activities = TestActivityRule()
 
     private val testDispatcher = StandardTestDispatcher()
     private val testScope = TestScope(testDispatcher)
@@ -69,7 +72,7 @@ public class ThomasBannerConfigurationTest {
     @Test
     public fun testADarkModeChangeShowsTheDarkPlacement() {
         val layout = LayoutInfo(JsonValue.parseString(BANNER).optMap())
-        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val activity = activities.start()
         val environment = ModelEnvironment(
             layoutState = LayoutState.EMPTY,
             reporter = mockk(relaxUnitFun = true),

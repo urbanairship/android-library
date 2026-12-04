@@ -1,7 +1,6 @@
 /* Copyright Airship and Contributors */
 package com.urbanairship.android.layout.view
 
-import android.app.Activity
 import android.content.Context
 import android.graphics.Color
 import android.graphics.RectF
@@ -17,6 +16,7 @@ import com.urbanairship.android.layout.environment.ModelEnvironment
 import com.urbanairship.android.layout.environment.ViewEnvironment
 import com.urbanairship.android.layout.info.ViewInfo
 import com.urbanairship.android.layout.ui.LayoutViewModel
+import com.urbanairship.android.layout.util.TestActivityRule
 import com.urbanairship.android.layout.widget.CropImageView
 import com.urbanairship.images.ImageLoader
 import com.urbanairship.json.JsonValue
@@ -35,9 +35,9 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 
 /**
@@ -51,6 +51,9 @@ import org.robolectric.RobolectricTestRunner
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 public class MediaSizingTest {
+
+    @get:Rule
+    internal val activities = TestActivityRule()
 
     private val context: Context = ApplicationProvider.getApplicationContext()
 
@@ -403,7 +406,7 @@ public class MediaSizingTest {
             .createView(context, viewEnv, null) as ViewGroup
 
         // The image view is inflated on attach, and it holds the drawable everything is sized from.
-        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val activity = activities.start()
         activity.setContentView(view)
         findImage(view)?.setImageDrawable(image())
 

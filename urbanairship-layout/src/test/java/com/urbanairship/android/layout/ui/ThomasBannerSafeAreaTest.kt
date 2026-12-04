@@ -1,7 +1,6 @@
 /* Copyright Airship and Contributors */
 package com.urbanairship.android.layout.ui
 
-import android.app.Activity
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.os.Looper
@@ -20,6 +19,7 @@ import com.urbanairship.android.layout.environment.ModelEnvironment
 import com.urbanairship.android.layout.environment.ViewEnvironment
 import com.urbanairship.android.layout.info.LayoutInfo
 import com.urbanairship.android.layout.util.ResourceUtils
+import com.urbanairship.android.layout.util.TestActivityRule
 import com.urbanairship.android.layout.util.WindowPixels
 import com.urbanairship.android.layout.util.insetsWithCutout
 import com.urbanairship.android.layout.view.ContainerLayoutView
@@ -44,9 +44,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -56,6 +56,9 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "mdpi", sdk = [34])
 public class ThomasBannerSafeAreaTest {
+
+    @get:Rule
+    internal val activities = TestActivityRule()
 
     private val testDispatcher = StandardTestDispatcher()
     private val testScope = TestScope(testDispatcher)
@@ -116,7 +119,7 @@ public class ThomasBannerSafeAreaTest {
              }]}}
         """.trimIndent()
         val layout = LayoutInfo(JsonValue.parseString(scene).optMap())
-        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val activity = activities.start()
         // A view only resolves a right-to-left direction in an app that declares RTL support.
         if (rtl) activity.applicationInfo.flags = activity.applicationInfo.flags or ApplicationInfo.FLAG_SUPPORTS_RTL
         val environment = ModelEnvironment(

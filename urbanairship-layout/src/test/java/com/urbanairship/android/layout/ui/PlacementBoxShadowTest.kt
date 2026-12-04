@@ -15,6 +15,7 @@ import com.urbanairship.android.layout.environment.LayoutState
 import com.urbanairship.android.layout.environment.ModelEnvironment
 import com.urbanairship.android.layout.environment.ViewEnvironment
 import com.urbanairship.android.layout.info.LayoutInfo
+import com.urbanairship.android.layout.util.TestActivityRule
 import com.urbanairship.android.layout.view.ModalView
 import com.urbanairship.android.layout.widget.ConstrainedFrameLayout
 import com.urbanairship.images.ImageLoader
@@ -36,9 +37,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -50,6 +51,9 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "mdpi")
 public class PlacementBoxShadowTest {
+
+    @get:Rule
+    internal val activities = TestActivityRule()
 
     private val testDispatcher = StandardTestDispatcher()
     private val testScope = TestScope(testDispatcher)
@@ -149,7 +153,7 @@ public class PlacementBoxShadowTest {
 
     private fun modal(shadow: String): ModalView {
         val layout = LayoutInfo(JsonValue.parseString(MODAL.replace("\$SHADOW", shadow)).optMap())
-        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val activity = activities.start()
         val model = LayoutViewModel().getOrCreateModel(layout.view, environment(layout))
         val view = ModalView(activity, model, layout.presentation as ModalPresentation, viewEnv)
         host(activity, view)
@@ -159,7 +163,7 @@ public class PlacementBoxShadowTest {
     private fun banner(shadow: String?): ThomasBannerView {
         val json = BANNER.replace("\$SHADOW", shadow?.let { ", $it" } ?: "")
         val layout = LayoutInfo(JsonValue.parseString(json).optMap())
-        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val activity = activities.start()
         val model = LayoutViewModel().getOrCreateModel(layout.view, environment(layout))
         val view = ThomasBannerView(activity, model, layout.presentation as BannerPresentation, viewEnv)
         host(activity, view)

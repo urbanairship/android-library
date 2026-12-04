@@ -26,6 +26,7 @@ import com.urbanairship.android.layout.property.safeAreaInsets
 import com.urbanairship.android.layout.ui.LayoutViewModel
 import com.urbanairship.android.layout.ui.ThomasBannerView
 import com.urbanairship.android.layout.util.ResourceUtils
+import com.urbanairship.android.layout.util.TestActivityRule
 import com.urbanairship.android.layout.util.WindowPixels
 import com.urbanairship.android.layout.widget.ConstrainedFrameLayout
 import com.urbanairship.json.JsonValue
@@ -47,9 +48,9 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -73,6 +74,9 @@ import org.yaml.snakeyaml.constructor.SafeConstructor
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(qualifiers = PORTRAIT_QUALIFIERS)
 public class SafeAreaConformanceTest {
+
+    @get:Rule
+    internal val activities = TestActivityRule()
 
     /** A window and the insets a device reports for it. */
     private data class Window(val width: Int, val height: Int, val bars: Insets, val cutout: Insets = Insets.NONE) {
@@ -755,10 +759,8 @@ public class SafeAreaConformanceTest {
     private fun Rect.toInsets() = android.graphics.Insets.of(left, top, right, bottom)
 
     /** Returns a started activity without an action bar, so its content fills the window. */
-    private fun activity(): Activity = Robolectric.buildActivity(Activity::class.java)
-        .also { it.get().setTheme(android.R.style.Theme_Material_Light_NoActionBar) }
-        .setup()
-        .get()
+    private fun activity(): Activity =
+        activities.start { it.setTheme(android.R.style.Theme_Material_Light_NoActionBar) }
 
     private fun environment() = ModelEnvironment(
         layoutState = LayoutState.EMPTY,

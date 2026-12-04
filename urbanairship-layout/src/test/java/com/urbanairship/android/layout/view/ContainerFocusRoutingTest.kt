@@ -26,6 +26,7 @@ import com.urbanairship.android.layout.info.LayoutInfo
 import com.urbanairship.android.layout.info.ViewInfo
 import com.urbanairship.android.layout.ui.LayoutViewModel
 import com.urbanairship.android.layout.ui.ThomasEmbeddedView
+import com.urbanairship.android.layout.util.TestActivityRule
 import com.urbanairship.images.ImageLoader
 import com.urbanairship.json.JsonValue
 import io.mockk.every
@@ -48,9 +49,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -63,6 +64,9 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w320dp-h470dp-mdpi")
 public class ContainerFocusRoutingTest {
+
+    @get:Rule
+    internal val activities = TestActivityRule()
 
     private val testDispatcher = StandardTestDispatcher()
     private val viewEnv: ViewEnvironment = mockk(relaxed = true) {
@@ -580,7 +584,7 @@ public class ContainerFocusRoutingTest {
     /** Shows [json] full screen in a real modal scene and returns the scene's root view. */
     private fun show(json: String): ViewGroup {
         val layout = LayoutInfo(JsonValue.parseString(modal(json)).optMap())
-        activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        activity = activities.start()
         val model = LayoutViewModel().getOrCreateModel(layout.view, environment(layout))
         val view = ModalView(activity, model, layout.presentation as ModalPresentation, viewEnv)
         activity.setContentView(view, FrameLayout.LayoutParams(320, 470))
@@ -591,7 +595,7 @@ public class ContainerFocusRoutingTest {
     /** Shows a scene taller than the screen in a host [ScrollView] the height of the screen. */
     private fun embeddedInHostScroll(): Pair<ViewGroup, ScrollView> {
         val layout = LayoutInfo(JsonValue.parseString(EMBEDDED_TALL).optMap())
-        activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        activity = activities.start()
         val model = LayoutViewModel().getOrCreateModel(layout.view, environment(layout))
         val scene = ThomasEmbeddedView(activity, model, layout.presentation as EmbeddedPresentation, viewEnv, fillWidth = true)
         val host = ScrollView(activity).apply {

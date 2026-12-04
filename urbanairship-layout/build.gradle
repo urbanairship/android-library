@@ -34,8 +34,10 @@ android {
             // Only the debug task ever captures. Declaring the same output directory on both the
             // debug and release tasks would put two tasks in conflict over it.
             all { test ->
-                // Every Robolectric test here shares one JVM, which outgrows the default 512m.
-                test.maxHeapSize = '1g'
+                // A JVM keeps the Robolectric sandboxes it has used alive, so one JVM for the whole
+                // suite outgrows its heap; forks split the sandboxes between them.
+                test.maxParallelForks = Math.min(4, Math.max(2, Runtime.runtime.availableProcessors().intdiv(2)))
+                test.maxHeapSize = '1536m'
 
                 if (!wantsScreenshots || test.name != 'testDebugUnitTest') {
                     test.filter.excludeTestsMatching '*SceneScreenshotTest*'

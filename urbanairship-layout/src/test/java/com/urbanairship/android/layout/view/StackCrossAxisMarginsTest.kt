@@ -1,7 +1,6 @@
 /* Copyright Airship and Contributors */
 package com.urbanairship.android.layout.view
 
-import android.app.Activity
 import android.view.View
 import android.view.View.MeasureSpec
 import android.view.ViewGroup
@@ -12,6 +11,7 @@ import com.urbanairship.android.layout.environment.ModelEnvironment
 import com.urbanairship.android.layout.environment.ViewEnvironment
 import com.urbanairship.android.layout.info.ViewInfo
 import com.urbanairship.android.layout.ui.LayoutViewModel
+import com.urbanairship.android.layout.util.TestActivityRule
 import com.urbanairship.json.JsonValue
 import io.mockk.every
 import io.mockk.mockk
@@ -20,9 +20,9 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import org.junit.Assert.assertEquals
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
@@ -36,6 +36,9 @@ import org.robolectric.annotation.Config
 @Config(qualifiers = "mdpi")
 @RunWith(RobolectricTestRunner::class)
 public class StackCrossAxisMarginsTest {
+
+    @get:Rule
+    internal val activities = TestActivityRule()
 
     private val testScope = TestScope(StandardTestDispatcher())
 
@@ -80,7 +83,7 @@ public class StackCrossAxisMarginsTest {
         val info = ViewInfo.viewInfoFromJson(JsonValue.parseString(json).requireMap())
         val stack = LayoutViewModel().getOrCreateModel(info, mockEnv)
             .createView(ApplicationProvider.getApplicationContext(), viewEnv, null) as ViewGroup
-        Robolectric.buildActivity(Activity::class.java).setup().get()
+        activities.start()
             .setContentView(FrameLayout(stack.context).apply { addView(stack) })
         stack.measure(
             MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),

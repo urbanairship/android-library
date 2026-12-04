@@ -1,7 +1,6 @@
 /* Copyright Airship and Contributors */
 package com.urbanairship.android.layout.view
 
-import android.app.Activity
 import android.graphics.Rect
 import android.os.Looper
 import android.view.View
@@ -17,6 +16,7 @@ import com.urbanairship.android.layout.environment.ViewEnvironment
 import com.urbanairship.android.layout.info.LayoutInfo
 import com.urbanairship.android.layout.ui.LayoutViewModel
 import com.urbanairship.android.layout.util.ResourceUtils
+import com.urbanairship.android.layout.util.TestActivityRule
 import com.urbanairship.android.layout.util.WindowPixels
 import com.urbanairship.android.layout.util.insetsWithCutout
 import com.urbanairship.json.JsonValue
@@ -38,9 +38,9 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -50,6 +50,9 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w300dp-h800dp-mdpi", sdk = [34])
 public class ModalSafeAreaTest {
+
+    @get:Rule
+    internal val activities = TestActivityRule()
 
     private val testDispatcher = StandardTestDispatcher()
     private val testScope = TestScope(testDispatcher)
@@ -96,7 +99,7 @@ public class ModalSafeAreaTest {
              }]}}
         """.trimIndent()
         val layout = LayoutInfo(JsonValue.parseString(scene).optMap())
-        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val activity = activities.start()
         val environment = ModelEnvironment(
             layoutState = LayoutState.EMPTY,
             reporter = mockk(relaxUnitFun = true),
