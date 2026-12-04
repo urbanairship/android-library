@@ -48,6 +48,7 @@ import com.urbanairship.android.layout.property.TextStyle
 import com.urbanairship.android.layout.property.NamedColorsContext
 import com.urbanairship.android.layout.property.isEnabled
 import com.urbanairship.android.layout.widget.Clippable
+import com.urbanairship.android.layout.widget.BorderDrawable
 import java.util.Arrays
 import kotlin.math.roundToInt
 import com.google.android.material.color.MaterialColors
@@ -78,38 +79,29 @@ internal object LayoutUtils {
         view: View,
         baseBackground: Drawable?,
         oldBackground: Background?,
-        newBackground: Background,
-        fillInsideStroke: Boolean = false
+        newBackground: Background
     ) {
         val borderPadding = oldBackground?.border?.strokeWidth?.let { dpToPx(view.context, it) }
         borderPadding?.let { removePadding(view, it) }
 
-        applyBorderAndBackground(
-            view, baseBackground, newBackground.border, newBackground.color, fillInsideStroke
-        )
+        applyBorderAndBackground(view, baseBackground, newBackground.border, newBackground.color)
     }
 
-    fun updateBackground(
-        view: View,
-        oldBackground: Background?,
-        newBackground: Background,
-        fillInsideStroke: Boolean = false
-    ) {
-        updateBackground(view, null, oldBackground, newBackground, fillInsideStroke)
+    fun updateBackground(view: View, oldBackground: Background?, newBackground: Background) {
+        updateBackground(view, null, oldBackground, newBackground)
     }
 
     /**
      * Sets [view]'s background to [backgroundColor] inside [border], and pads the view by the stroke.
      *
-     * @param fillInsideStroke stops the fill at the stroke's inner edge, so a translucent stroke is
-     * drawn over what is behind the view rather than over the fill.
+     * The fill stops at the stroke's inner edge, so a translucent stroke is drawn over what is behind
+     * the view rather than over the fill, as on iOS.
      */
     fun applyBorderAndBackground(
         view: View,
         baseBackground: Drawable?,
         border: Border?,
-        backgroundColor: Color?,
-        fillInsideStroke: Boolean = false
+        backgroundColor: Color?
     ) {
         val context = view.context
 
@@ -120,51 +112,14 @@ internal object LayoutUtils {
             return
         }
 
-        val shapeModel = ShapeAppearanceModel.builder()
-        border.applyToShape(shapeModel) { dpToPx(context, it) }
-
-        val shapeDrawable = MaterialShapeDrawable(shapeModel.build())
         if (view is Clippable) {
             border.applyToClippable(view as Clippable) {
                 ResourceUtils.dpToPx(context, it)
             }
         }
 
-        val borderPadding = border.strokeWidth?.let { width ->
-            val stroke = dpToPx(context, width)
-            shapeDrawable.strokeWidth = stroke.toFloat()
-            stroke
-        }
-
-        if (border.strokeColor != null) {
-            @ColorInt val strokeColor = border.strokeColor.resolve(context)
-            shapeDrawable.strokeColor = ColorStateListBuilder()
-                .add(generateDisabledColor(strokeColor), -AndroidR.attr.state_enabled)
-                .add(strokeColor)
-                .build()
-        }
-
-        @ColorInt val fillColor = backgroundColor?.resolve(context) ?: Color.TRANSPARENT
-        val fillColors = ColorStateListBuilder()
-            .add(generateDisabledColor(fillColor), -AndroidR.attr.state_enabled)
-            .add(fillColor)
-            .build()
-
-        if (fillInsideStroke && borderPadding != null && borderPadding > 0) {
-            // Each corner of the fill is the stroke's curve less the stroke, as a CSS padding box's is.
-            val innerShape = ShapeAppearanceModel.builder()
-            border.applyToShape(innerShape) { (dpToPx(context, it) - borderPadding).coerceAtLeast(0) }
-            val fill = MaterialShapeDrawable(innerShape.build())
-            fill.fillColor = fillColors
-            shapeDrawable.fillColor = ColorStateList.valueOf(Color.TRANSPARENT)
-            val layers = LayerDrawable(arrayOf(fill, shapeDrawable)).apply {
-                setLayerInset(0, borderPadding, borderPadding, borderPadding, borderPadding)
-            }
-            applyBackgrounds(view, baseBackground, layers)
-        } else {
-            shapeDrawable.fillColor = fillColors
-            applyBackgrounds(view, baseBackground, shapeDrawable)
-        }
+        val borderPadding = border.strokeWidth?.let { dpToPx(context, it) }
+        applyBackgrounds(view, baseBackground, borderDrawable(context, border, backgroundColor, withStroke = true))
 
         borderPadding?.let { addPadding(view, it) }
     }
@@ -181,44 +136,17 @@ internal object LayoutUtils {
             return
         }
 
-        val shapeModel = ShapeAppearanceModel.builder()
-        border.applyToShape(shapeModel) { dpToPx(context, it) }
-
-        val backgroundDrawable = MaterialShapeDrawable(shapeModel.build())
         if (view is Clippable) {
             border.applyToClippable(view as Clippable) {
                 ResourceUtils.dpToPx(context, it)
             }
         }
 
-        val strokeDrawable = MaterialShapeDrawable(shapeModel.build())
-        strokeDrawable.fillColor = ColorStateListBuilder().add(Color.TRANSPARENT).build()
+        // The fill as the background, and the stroke as the foreground, over the video.
+        applyBackgrounds(view, baseBackground, borderDrawable(context, border, backgroundColor, withStroke = false))
+        view.foreground = borderDrawable(context, border, null, withStroke = true, withFill = false)
 
-        val borderPadding = border.strokeWidth?.let { width ->
-            val stroke = dpToPx(context, width)
-            strokeDrawable.strokeWidth = stroke.toFloat()
-            stroke
-        }
-
-        if (border.strokeColor != null) {
-            @ColorInt val strokeColor = border.strokeColor.resolve(context)
-            strokeDrawable.strokeColor = ColorStateListBuilder()
-                .add(generateDisabledColor(strokeColor), -AndroidR.attr.state_enabled)
-                .add(strokeColor)
-                .build()
-        }
-
-        @ColorInt val fillColor = backgroundColor?.resolve(context) ?: Color.TRANSPARENT
-        backgroundDrawable.fillColor = ColorStateListBuilder()
-            .add(generateDisabledColor(fillColor), -AndroidR.attr.state_enabled)
-            .add(fillColor)
-            .build()
-
-        // Set the background color and apply the stroke as the foreground
-        applyBackgrounds(view, baseBackground, backgroundDrawable)
-        view.foreground = strokeDrawable
-
-        borderPadding?.let { addPadding(view, it) }
+        border.strokeWidth?.let { addPadding(view, dpToPx(context, it)) }
     }
 
     fun applyMediaImageBorderAndBackground(
@@ -256,6 +184,45 @@ internal object LayoutUtils {
         view.setBackgroundColor(fillColor)
 
         view.setShapeAppearanceModel(shapeModel.build())
+    }
+
+    /**
+     * Returns [border]'s stroke and a fill of [backgroundColor] inside it, each dimmed while the view is disabled.
+     *
+     * @param context the context the border's lengths and colors are resolved in.
+     * @param border the view's border.
+     * @param backgroundColor the fill, or null for none.
+     * @param withStroke false to leave the stroke out, for a view that draws it over its content itself.
+     * @param withFill false to leave the fill out, so a stroke drawn over content doesn't tint it when disabled.
+     * @return the drawable.
+     */
+    private fun borderDrawable(
+        context: Context,
+        border: Border,
+        backgroundColor: Color?,
+        withStroke: Boolean,
+        withFill: Boolean = true
+    ): Drawable {
+        @ColorInt val fillColor = backgroundColor?.resolve(context) ?: Color.TRANSPARENT
+        val strokeColors = border.strokeColor?.takeIf { withStroke }?.resolve(context)?.let { strokeColor ->
+            ColorStateListBuilder()
+                .add(generateDisabledColor(strokeColor), -AndroidR.attr.state_enabled)
+                .add(strokeColor)
+                .build()
+        }
+        return BorderDrawable(
+            outerRadii = border.radii { dpToPx(context, it).toFloat() },
+            strokePx = border.strokeWidth?.let { dpToPx(context, it) } ?: 0,
+            fillColors = if (withFill) {
+                ColorStateListBuilder()
+                    .add(generateDisabledColor(fillColor), -AndroidR.attr.state_enabled)
+                    .add(fillColor)
+                    .build()
+            } else {
+                null
+            },
+            strokeColors = strokeColors
+        )
     }
 
     private fun applyBackgrounds(view: View, base: Drawable?, drawable: Drawable) {
