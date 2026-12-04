@@ -186,6 +186,11 @@ public class ThomasBannerView internal constructor(
      */
     private val bottomEdgeListener = ViewTreeObserver.OnGlobalLayoutListener {
         val placement = shownPlacement
+        // Under `auto` the frame is handed how far it reaches into each inset, so a move re-applies.
+        if (placement.safeArea.isAuto && frameWindowDistance() != handedForDistance) {
+            applyWindowInsets()
+            return@OnGlobalLayoutListener
+        }
         if (!PlacementSafeArea.reachedEdges(placement.size, placement.position.asPosition()).bottom) {
             return@OnGlobalLayoutListener
         }
@@ -223,6 +228,26 @@ public class ThomasBannerView internal constructor(
         val location = IntArray(2)
         getLocationInWindow(location)
         return maxOf(0, rootView.height - (location[1] + height))
+    }
+
+    /** The frame's distance from each window edge when its insets were last applied, or null before its first layout. */
+    private var handedForDistance: Insets? = null
+
+    /**
+     * Returns the frame's distance from each window edge, from layout positions so an enter
+     * transition's translation doesn't count.
+     *
+     * @return the distance in pixels, or null before the frame is laid out.
+     */
+    private fun frameWindowDistance(): Insets? {
+        val frame = bannerFrame?.takeIf { it.isLaidOut } ?: return null
+        val origin = IntArray(2).also(::getLocationInWindow)
+        return Insets.of(
+            origin[0] + frame.left,
+            origin[1] + frame.top,
+            rootView.width - origin[0] - frame.right,
+            rootView.height - origin[1] - frame.bottom
+        )
     }
 
     /**
@@ -284,7 +309,11 @@ public class ThomasBannerView internal constructor(
             bottom = maxOf(clear(reached.bottom, respected.bottom, margin.bottom, region.bottom), keyboard)
         )
 
-        val handed = safeArea.handed(bars, margin, isRtl)
+        val distance = frameWindowDistance()
+        handedForDistance = distance
+        // `bars` already leaves out the part of the bottom inset below the host.
+        val fromBars = distance?.let { Insets.of(it.left, it.top, it.right, it.bottom - clearedAboveWindowBottom) }
+        val handed = safeArea.handed(bars, margin, isRtl, fromBars)
         val handedInsets = insets.withSafeArea(
             Insets.of(handed.left, handed.top, handed.right, maxOf(0, handed.bottom - keyboard))
         )

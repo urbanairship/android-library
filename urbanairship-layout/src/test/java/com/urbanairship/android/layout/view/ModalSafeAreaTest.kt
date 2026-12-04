@@ -208,11 +208,11 @@ public class ModalSafeAreaTest {
     }
 
     @Test
-    public fun testAShortAutoHeightCardIsCentredInTheWindowAndMovesInOnlyTheSidesItCrosses() {
+    public fun testAShortAutoHeightCardIsCentredInTheWindowAndKeepsItsDeclaredWidth() {
         val card = """"size": {"width": "90%", "height": "auto"}, "size_relative_to": {"type": "window"}"""
 
         val auto = modal("""$card, "safe_area_insets": {"type": "auto"}""", itemHeight = 82)
-        assertEquals("only the left side crosses its inset", Rect(20, 359, 285, 441), bounds(auto.frameView))
+        assertEquals("a declared width isn't clipped for the safe area", Rect(15, 359, 285, 441), bounds(auto.frameView))
 
         val topRespected = modal("""$card, "safe_area_insets": {"type": "per_edge", "top": "respect",
             "bottom": "cascade", "start": "cascade", "end": "cascade"}""", itemHeight = 82)
@@ -272,12 +272,31 @@ public class ModalSafeAreaTest {
     }
 
     @Test
-    public fun testAutoOnACentredCardHandsNothing() {
+    public fun testAutoOnACentredCardHandsOnlyHowFarItReachesIntoEachInset() {
         val modal = modal(""""size": {"width": "90%", "height": "auto"}, "safe_area_insets": {"type": "auto"},
             "size_relative_to": {"type": "window"}""")
 
         assertEquals(0, item(modal).top)
-        assertEquals(0, item(modal).left)
+        assertEquals("15 from the left edge, under a 20 inset", 5, item(modal).left)
+    }
+
+    @Test
+    public fun testAutoOnACentred99PercentModalIsNotClippedAndHandsItsOverlap() {
+        val modal = modal(""""size": {"width": "100%", "height": "99%"}, "safe_area_insets": {"type": "auto"},
+            "size_relative_to": {"type": "window"}""")
+
+        assertEquals(Rect(0, 4, 300, 796), bounds(modal.frameView))
+        assertEquals(46, item(modal).top)
+        assertEquals(20, item(modal).left)
+    }
+
+    @Test
+    public fun testAutoOnACentred90PercentModalHandsOnlyThePartOfTheTopInsetItCovers() {
+        val modal = modal(""""size": {"width": "100%", "height": "90%"}, "safe_area_insets": {"type": "auto"},
+            "size_relative_to": {"type": "window"}""")
+
+        assertEquals(Rect(0, 40, 300, 760), bounds(modal.frameView))
+        assertEquals("40 from the top, under a 50 inset", 10, item(modal).top)
     }
 
     @Test
@@ -287,7 +306,7 @@ public class ModalSafeAreaTest {
 
         assertEquals(0, modal.frameView.top)
         assertEquals(50, item(modal).top)
-        assertEquals(0, item(modal).left)
+        assertEquals(5, item(modal).left)
     }
 
     @Test

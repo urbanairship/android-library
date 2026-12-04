@@ -116,7 +116,9 @@ public class ThomasBannerSafeAreaTest {
              }]}}
         """.trimIndent()
         val layout = LayoutInfo(JsonValue.parseString(scene).optMap())
-        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val activity = Robolectric.buildActivity(Activity::class.java)
+            .also { it.get().setTheme(android.R.style.Theme_Material_Light_NoActionBar) }
+            .setup().get()
         // A view only resolves a right-to-left direction in an app that declares RTL support.
         if (rtl) activity.applicationInfo.flags = activity.applicationInfo.flags or ApplicationInfo.FLAG_SUPPORTS_RTL
         val environment = ModelEnvironment(
@@ -131,7 +133,8 @@ public class ThomasBannerSafeAreaTest {
         activity.setContentView(FrameLayout(activity).apply {
             if (rtl) layoutDirection = View.LAYOUT_DIRECTION_RTL
             setPadding(0, 0, 0, hostBottomInset)
-            addView(banner, FrameLayout.LayoutParams(300, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+            val gravity = if (vertical == "top") Gravity.TOP else Gravity.BOTTOM
+            addView(banner, FrameLayout.LayoutParams(300, ViewGroup.LayoutParams.WRAP_CONTENT, gravity))
         })
         settle()
         if (dispatchAfterLayout) {
@@ -361,6 +364,7 @@ public class ThomasBannerSafeAreaTest {
     }
 
     @Test
+    @Config(qualifiers = "w300dp-h800dp-mdpi")
     public fun testAutoOnAFullWidthTopBannerHandsTheInsetsPastItsMargin() {
         val banner = banner(
             """"safe_area_insets": {"type": "auto"}, "size_relative_to": {"type": "window"},
