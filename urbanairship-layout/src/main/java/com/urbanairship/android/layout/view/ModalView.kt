@@ -255,14 +255,27 @@ internal class ModalView(
     /** The frame's distance from each edge of this view, which spans the window, at its last layout; null before one. */
     private var frameDistance: Insets? = null
 
+    /** The specs this view was last measured with, to measure it again mid-layout. */
+    private var measureSpecs = Pair(0, 0)
+
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
-        super.onLayout(changed, left, top, right, bottom)
-        keepFrameOutOfRespectedInsets(right - left, bottom - top)
-        trackFrameDistance(right - left, bottom - top)
+        layoutFrame(changed, left, top, right, bottom)
+        // Re-handed insets can resize an `auto` frame's content, and the relayout they request stops here unrun.
+        var passes = 0
+        while (trackFrameDistance(right - left, bottom - top) && modalFrame.isLayoutRequested && passes++ < 2) {
+            forceLayout()
+            measure(measureSpecs.first, measureSpecs.second)
+            layoutFrame(changed, left, top, right, bottom)
+        }
         // Lay the shade out over the full view, ignoring the system-bar padding, so it dims
         // edge-to-edge. ConstraintLayout still insets the modal frame within the padding.
         shadeView.layout(0, 0, right - left, bottom - top)
         if (!isPlacementSuperseded) environmentFrame.onLayout(right - left, bottom - top)
+    }
+
+    private fun layoutFrame(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        keepFrameOutOfRespectedInsets(right - left, bottom - top)
     }
 
     /**
@@ -293,25 +306,20 @@ internal class ModalView(
      *
      * @param width this view's width.
      * @param height this view's height.
+     * @return whether the insets were re-applied.
      */
-    private fun trackFrameDistance(width: Int, height: Int) {
-        if (!placement.safeArea.isAuto) return
+    private fun trackFrameDistance(width: Int, height: Int): Boolean {
+        if (!placement.safeArea.isAuto) return false
         val distance = Insets.of(modalFrame.left, modalFrame.top, width - modalFrame.right, height - modalFrame.bottom)
-        if (distance == frameDistance) return
+        if (distance == frameDistance) return false
         frameDistance = distance
-        val insets = receivedInsets ?: return
+        val insets = receivedInsets ?: return false
         ViewCompat.dispatchApplyWindowInsets(this, insets)
-        // Mid-layout, a relayout the scene requests for its new insets stops at this view and is
-        // never run, so it is run here; the frame keeps its size, as handed insets pad inside it.
-        if (!modalFrame.isLayoutRequested) return
-        modalFrame.measure(
-            MeasureSpec.makeMeasureSpec(modalFrame.width, MeasureSpec.EXACTLY),
-            MeasureSpec.makeMeasureSpec(modalFrame.height, MeasureSpec.EXACTLY)
-        )
-        modalFrame.layout(modalFrame.left, modalFrame.top, modalFrame.right, modalFrame.bottom)
+        return true
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        measureSpecs = Pair(widthMeasureSpec, heightMeasureSpec)
         environmentFrame.onMeasure(widthMeasureSpec, heightMeasureSpec)
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
