@@ -9,4 +9,6 @@
     <item name="ua_inside_stroke_clip" type="id" />
     <!-- View tag set to true on a view drawn as an ellipse, so FocusRing draws an oval around it -->
     <item name="ua_focus_ring_oval" type="id" />
+    <!-- View tag used by BoxShadowPainter to keep the resolved shadow a container draws for a view -->
+    <item name="ua_box_shadow" type="id" />
 </resources>

@@ -26,6 +26,7 @@ import com.urbanairship.android.layout.property.Image
 import com.urbanairship.android.layout.property.conditionsIn
 import com.urbanairship.android.layout.property.LinearLayoutItemConfig
 import com.urbanairship.android.layout.property.Margin
+import com.urbanairship.android.layout.property.Shadow
 import com.urbanairship.android.layout.property.MarkdownOptions
 import com.urbanairship.android.layout.property.MediaFit
 import com.urbanairship.android.layout.property.MediaType
@@ -86,6 +87,7 @@ import com.urbanairship.android.layout.property.ViewType.TEXT_INPUT
 import com.urbanairship.android.layout.property.ViewType.TOGGLE
 import com.urbanairship.android.layout.property.ViewType.UNKNOWN
 import com.urbanairship.android.layout.property.ViewType.ASYNC_VIEW_CONTROLLER
+import com.urbanairship.android.layout.property.ViewType.SUBSCRIPTIONS_CONTROLLER
 import com.urbanairship.android.layout.property.ViewType.VIDEO_CONTROLLER
 import com.urbanairship.android.layout.property.ViewType.WEB_VIEW
 import com.urbanairship.android.layout.reporting.AttributeName
@@ -135,6 +137,7 @@ public sealed class ViewInfo : View {
                 PAGER_INDICATOR -> PagerIndicatorInfo(json)
                 STORY_INDICATOR -> StoryIndicatorInfo(json)
                 ASYNC_VIEW_CONTROLLER -> AsyncViewControllerInfo(json)
+                SUBSCRIPTIONS_CONTROLLER -> SubscriptionsControllerInfo(json)
                 FORM_CONTROLLER -> FormControllerInfo(json)
                 NPS_FORM_CONTROLLER -> NpsFormControllerInfo(json)
                 CHECKBOX_CONTROLLER -> CheckboxControllerInfo(json)
@@ -189,6 +192,7 @@ internal interface View {
     val type: ViewType
     val backgroundColor: Color?
     val border: Border?
+    val shadow: Shadow?
 
     val visibility: VisibilityInfo?
     val eventHandlers: List<EventHandler>?
@@ -218,6 +222,10 @@ internal class CommonViewOverrides(json: JsonMap) {
     val border = json.optionalList("border")?.map {
         ViewPropertyOverride(it) { json -> Border.fromJson(json) }
     }
+
+    val shadow = json.optionalList("shadow")?.map {
+        ViewPropertyOverride(it) { json -> Shadow.fromSelectorsJson(json) }
+    }
 }
 
 internal class BaseViewInfo(json: JsonMap) : View {
@@ -225,6 +233,7 @@ internal class BaseViewInfo(json: JsonMap) : View {
 
     override val backgroundColor = json["background_color"]?.let(Color::fromJson)
     override val border = json["border"]?.let(Border::fromJson)
+    override val shadow = json["shadow"]?.let(Shadow::fromSelectorsJson)
 
     override val visibility = json.optionalMap("visibility")?.let {
         VisibilityInfo(it)
@@ -1570,6 +1579,14 @@ internal class ScoreControllerInfo(
     Accessible by accessible(json) {
     val attributeName: AttributeName? = AttributeName.attributeNameFromJson(json)
 
+    override val children: List<ViewItemInfo> = listOf(ViewItemInfo(view))
+}
+
+/** Loads the user's subscription lists and publishes them at `$subscriptions.current` for [view]. */
+internal class SubscriptionsControllerInfo(
+    json: JsonMap
+) : ViewGroupInfo<ViewItemInfo>(), Controller by controller(json) {
+    override val view: ViewInfo = viewInfoFromJson(json.requireField("view"))
     override val children: List<ViewItemInfo> = listOf(ViewItemInfo(view))
 }
 

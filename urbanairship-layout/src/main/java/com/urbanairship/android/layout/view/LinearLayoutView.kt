@@ -32,6 +32,7 @@ import com.urbanairship.android.layout.property.Size.DimensionType.AUTO
 import com.urbanairship.android.layout.property.Size.DimensionType.PERCENT
 import com.urbanairship.android.layout.util.LayoutUtils
 import com.urbanairship.android.layout.util.ResourceUtils.dpToPx
+import com.urbanairship.android.layout.widget.BoxShadowPainter
 import com.urbanairship.android.layout.widget.BackgroundsPainter
 import com.urbanairship.android.layout.widget.backgroundsBoxHeight
 import com.urbanairship.android.layout.widget.backgroundsBoxWidth
@@ -180,6 +181,7 @@ internal class LinearLayoutView(
     }
 
     override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {
+        BoxShadowPainter.drawBehind(canvas, child)
         val result = super.drawChild(canvas, child, drawingTime)
         // Anything stacked above a layer drawn as a real view has to blend against that view's
         // live pixels, so it goes down here rather than before the children.

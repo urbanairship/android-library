@@ -7,8 +7,8 @@ import com.urbanairship.android.layout.property.NamedColorsContext
 import com.urbanairship.android.layout.ui.EnvironmentConditionsWatcher
 import android.content.Context
 import android.content.res.Configuration
+import android.graphics.Canvas
 import android.graphics.Rect
-import android.os.Build
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -38,6 +38,7 @@ import com.urbanairship.android.layout.util.ConstraintSetBuilder
 import com.urbanairship.android.layout.util.LayoutUtils
 import com.urbanairship.android.layout.util.ResourceUtils
 import com.urbanairship.android.layout.util.WindowPixels
+import com.urbanairship.android.layout.widget.BoxShadowPainter
 import com.urbanairship.android.layout.widget.ClippableFrameLayout
 import com.urbanairship.android.layout.widget.ConstrainedFrameLayout
 import com.urbanairship.android.layout.widget.FocusRing
@@ -146,6 +147,7 @@ internal class ModalView(
         }
 
         addView(shadeView, 0)
+        BoxShadowPainter.followAnimations(modalFrame)
         applyShadeAndShadow()
 
         applyConstraints()
@@ -283,6 +285,11 @@ internal class ModalView(
 
     override fun isOpaque(): Boolean = false
 
+    override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {
+        if (child === modalFrame) BoxShadowPainter.drawBehind(canvas, child)
+        return super.drawChild(canvas, child, drawingTime)
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.action) {
             MotionEvent.ACTION_DOWN ->
@@ -353,14 +360,6 @@ internal class ModalView(
         }
     }
 
-    private fun applyShadow(view: View, color: Int, elevation: Float) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            view.outlineAmbientShadowColor = color
-            view.outlineSpotShadowColor = color
-        }
-        view.elevation = ResourceUtils.dpToPx(context, elevation.toInt())
-    }
-
     private fun isTouchOutside(event: MotionEvent): Boolean {
         // Get the bounds of the modal
         val r = Rect()
@@ -389,9 +388,7 @@ internal class ModalView(
     /** Resolves the shade and the frame's shadow colors, against the layout's environment conditions now. */
     private fun applyShadeAndShadow() {
         placement.shadeColor?.let { shadeView.setBackgroundColor(it.resolve(conditionsContext)) }
-        placement.shadow?.androidShadow?.let { shadow ->
-            applyShadow(modalFrame, shadow.color.resolve(conditionsContext), shadow.elevation)
-        }
+        BoxShadowPainter.apply(modalFrame, placement.shadow?.boxShadow, placement.border)
     }
 
     /**

@@ -7,8 +7,8 @@ import com.urbanairship.android.layout.property.EnvironmentConditionsContext
 import com.urbanairship.android.layout.property.NamedColorsContext
 import com.urbanairship.android.layout.property.BannerPlacement
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Rect
-import android.os.Build
 import android.transition.TransitionManager
 import android.view.KeyEvent
 import android.view.View
@@ -31,13 +31,13 @@ import com.urbanairship.android.layout.property.ConstrainedSize
 import com.urbanairship.android.layout.property.PlacementSafeArea
 import com.urbanairship.android.layout.property.safeAreaInsets
 import com.urbanairship.android.layout.property.withSafeArea
-import com.urbanairship.android.layout.property.Shadow
 import com.urbanairship.android.layout.property.VerticalPosition
 import com.urbanairship.android.layout.property.toPhysicalPx
 import com.urbanairship.android.layout.util.ConstraintSetBuilder
 import com.urbanairship.android.layout.util.LayoutUtils
 import com.urbanairship.android.layout.util.ResourceUtils
 import com.urbanairship.android.layout.view.dispatchScenePagerKey
+import com.urbanairship.android.layout.widget.BoxShadowPainter
 import com.urbanairship.android.layout.widget.ConstrainedFrameLayout
 import com.urbanairship.android.layout.widget.FocusRing
 
@@ -91,6 +91,8 @@ public class ThomasBannerView internal constructor(
 
     init {
         id = model.viewId
+        // The frame's shadow can reach into the inset padding.
+        clipToPadding = false
         model.seedEnvironment(this)
         configureBanner()
         EnvironmentConditionsWatcher(this, model) { onEnvironmentConditionsChanged() }
@@ -125,7 +127,7 @@ public class ThomasBannerView internal constructor(
         val frame = bannerFrame ?: return
         val background = Background(resolved.backgroundColor, resolved.border)
         LayoutUtils.updateBackground(frame, background, background)
-        applyShadow(frame, resolved.shadow)
+        applyShadow(frame, resolved)
     }
 
     /**
@@ -151,7 +153,7 @@ public class ThomasBannerView internal constructor(
         frame.addView(contentView)
         addView(frame)
         LayoutUtils.applyBorderAndBackground(frame, null, placement.border, placement.backgroundColor)
-        applyShadow(frame, placement.shadow)
+        applyShadow(frame, placement)
         shownPlacement = placement
         onPlacementChanged?.invoke(placement)
         return frame
@@ -337,21 +339,18 @@ public class ThomasBannerView internal constructor(
                 }
             }
         }.also {
+            BoxShadowPainter.followAnimations(it)
             bannerFrame = it
         }
 
-    private fun applyShadow(view: View, shadow: Shadow?) {
-        val androidShadow = shadow?.androidShadow
-        if (androidShadow != null) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                val color = androidShadow.color.resolve(conditionsContext)
-                view.outlineAmbientShadowColor = color
-                view.outlineSpotShadowColor = color
-            }
-            view.elevation = ResourceUtils.dpToPx(context, androidShadow.elevation.toInt())
-        } else {
-            view.elevation = ResourceUtils.dpToPx(context, DEFAULT_ELEVATION_DP)
-        }
+    override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {
+        if (child === bannerFrame) BoxShadowPainter.drawBehind(canvas, child)
+        return super.drawChild(canvas, child, drawingTime)
+    }
+
+    /** Draws [placement]'s box shadow around [view], or removes the one an earlier placement drew. */
+    private fun applyShadow(view: View, placement: BannerPlacement) {
+        BoxShadowPainter.apply(view, placement.shadow?.boxShadow, placement.border)
     }
 
     /** Window bounds the size constraints were last applied for (loop/churn guard). */
@@ -447,9 +446,5 @@ public class ThomasBannerView internal constructor(
         if (window.width(relativeToWindow) != lastWindowWidth || window.height(relativeToWindow) != lastWindowHeight) {
             applySizeConstraints()
         }
-    }
-
-    private companion object {
-        private const val DEFAULT_ELEVATION_DP = 16
     }
 }

@@ -3,6 +3,7 @@
 package com.urbanairship.android.layout.view
 
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.drawable.RippleDrawable
 import android.view.Gravity
 import android.view.MotionEvent
@@ -28,6 +29,9 @@ import com.urbanairship.android.layout.util.isActionDown
 import com.urbanairship.android.layout.util.isActionUp
 import com.urbanairship.android.layout.util.isWithinBounds
 import com.urbanairship.android.layout.util.isWithinClickableDescendantOf
+import com.urbanairship.android.layout.widget.BoxShadowPainter
+import com.urbanairship.android.layout.widget.Clippable
+import com.urbanairship.android.layout.widget.ClippableViewDelegate
 import com.urbanairship.android.layout.widget.ShrinkableView
 import com.urbanairship.android.layout.widget.TappableView
 import kotlin.time.Duration.Companion.milliseconds
@@ -40,9 +44,10 @@ internal class LabelButtonView(
     val model: LabelButtonModel,
     viewEnvironment: ViewEnvironment,
     itemProperties: ItemProperties?
-) : FrameLayout(context), BaseView, TappableView, ShrinkableView {
+) : FrameLayout(context), BaseView, TappableView, ShrinkableView, Clippable {
 
     private val view: View = model.label.createView(context, viewEnvironment, itemProperties)
+    private val clippableViewDelegate = ClippableViewDelegate()
     private val rippleAnimationDuration =
         resources.getInteger(android.R.integer.config_shortAnimTime).milliseconds
 
@@ -168,5 +173,19 @@ internal class LabelButtonView(
 
     private fun clearRipple() {
         this.isPressed = false
+    }
+
+    override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {
+        BoxShadowPainter.drawBehind(canvas, child)
+        return super.drawChild(canvas, child, drawingTime)
+    }
+
+    // A rounded button clips its label to its corners, as iOS does.
+    override fun setClipPathBorderRadius(borderRadius: Float) {
+        clippableViewDelegate.setClipPathBorderRadius(this, borderRadius)
+    }
+
+    override fun setClipPathBorderRadius(borderRadii: FloatArray?) {
+        clippableViewDelegate.setClipPathBorderRadii(this, borderRadii)
     }
 }

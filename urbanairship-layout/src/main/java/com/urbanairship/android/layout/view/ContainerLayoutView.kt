@@ -7,11 +7,13 @@ import kotlin.math.roundToInt
 import android.content.Context
 import android.graphics.Canvas
 import android.util.SparseArray
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.WindowInsets
 import android.widget.FrameLayout
+import androidx.annotation.VisibleForTesting
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
@@ -35,6 +37,7 @@ import com.urbanairship.android.layout.util.LayoutUtils
 import com.urbanairship.android.layout.util.ResourceUtils
 import com.urbanairship.android.layout.util.isLayoutRtl
 import com.urbanairship.android.layout.property.Size
+import com.urbanairship.android.layout.widget.BoxShadowPainter
 import com.urbanairship.android.layout.widget.AutoSizeProvider
 import com.urbanairship.android.layout.widget.BackgroundsPainter
 import com.urbanairship.android.layout.widget.backgroundsBoxHeight
@@ -47,6 +50,7 @@ import com.urbanairship.android.layout.widget.borrowedPercentBase
 import com.urbanairship.android.layout.widget.establishesLength
 import com.urbanairship.android.layout.widget.statesLength
 import com.urbanairship.android.layout.widget.ItemWrapper
+import com.urbanairship.android.layout.widget.ShadowPassThrough
 import com.urbanairship.android.layout.widget.LengthBasisProvider
 import com.urbanairship.android.layout.widget.ShrinkableView
 
@@ -90,6 +94,12 @@ internal class ContainerLayoutView(
     // the item rather than the frame: the frame's params are ours to rewrite during measurement,
     // while the declaration never changes.
     private val itemDeclarations = mutableListOf<Pair<Size, View>>()
+    // Frames of the items holding a focusable control, in drawing order, when there's more than one item.
+    private val focusRoutedFrames = mutableListOf<ViewGroup>()
+
+    /** Whether arrow keys are routed between overlapping items. */
+    @VisibleForTesting
+    internal var routesFocus = true
 
     // Never touched by measure/layout above -- see `BackgroundsPainter`.
     private val backgroundsPainter = BackgroundsPainter(context, viewEnvironment) {
@@ -151,6 +161,9 @@ internal class ContainerLayoutView(
         )
     }
 
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+        super.dispatchKeyEvent(event) || (routesFocus && routeContainerFocus(event, focusRoutedFrames))
+
     override fun dispatchDraw(canvas: Canvas) {
         // Children stop inside the stroke, so a rounded one isn't painted over at the corners.
         drawInsideStroke(canvas) {
@@ -160,6 +173,7 @@ internal class ContainerLayoutView(
     }
 
     override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {
+        BoxShadowPainter.drawBehind(canvas, child)
         val result = super.drawChild(canvas, child, drawingTime)
         // Anything stacked above a layer drawn as a real view has to blend against that view's
         // live pixels, so it goes down here rather than before the children.
@@ -188,6 +202,7 @@ internal class ContainerLayoutView(
         }
 
         addView(frame)
+        if (model.items.size > 1 && item.info.info.containsFocusableControl) focusRoutedFrames.add(frame)
 
         val info = item.info
         constraintBuilder
@@ -763,7 +778,9 @@ internal class ContainerLayoutView(
     }
 
     /** The frame carrying one item's declared size. See [ItemWrapper]. */
-    private class ItemFrame(context: Context) : FrameLayout(context), ItemWrapper
+    private class ItemFrame(context: Context) : FrameLayout(context), ItemWrapper, ShadowPassThrough {
+        override val shadowContent: View? get() = getChildAt(0)
+    }
 
     private companion object {
         /** `SparseArray` default for "the percent solve didn't run for this frame". */

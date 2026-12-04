@@ -8,7 +8,6 @@ import com.urbanairship.android.layout.model.SafeAreaAware.Companion.safeAreaIns
 import com.urbanairship.android.layout.model.SafeAreaAware.Companion.sizeRelativeToFromJson
 import com.urbanairship.json.JsonException
 import com.urbanairship.json.JsonValue
-import com.urbanairship.json.optionalList
 
 public class BannerPlacement public constructor(
     public val size: ConstrainedSize,
@@ -38,7 +37,6 @@ public class BannerPlacement public constructor(
         private const val KEY_TRANSITION = "transition"
         private const val KEY_SWIPE_TO_DISMISS = "swipe_to_dismiss"
         private const val KEY_SHADOW = "shadow"
-        private const val KEY_SELECTORS = "selectors"
 
         @JvmStatic
         @Throws(JsonException::class)
@@ -46,11 +44,7 @@ public class BannerPlacement public constructor(
             val content = json.requireMap()
 
             val shadow = content[KEY_SHADOW]?.let { shadowJson ->
-                val resolved = shadowJson.optMap()
-                    .optionalList(KEY_SELECTORS)
-                    ?.map(ShadowSelector::fromJson)
-                    ?.firstOrNull { it.platform == null || it.platform == Platform.ANDROID }
-                    ?.shadow
+                val resolved = Shadow.fromSelectorsJson(shadowJson)
                 if (resolved == null) {
                     UALog.w { "Ignoring banner '$KEY_SHADOW'! No usable Android shadow in: $shadowJson" }
                 }

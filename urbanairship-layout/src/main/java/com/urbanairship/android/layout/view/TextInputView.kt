@@ -3,6 +3,7 @@ package com.urbanairship.android.layout.view
 
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Rect
 import android.text.Editable
 import android.text.method.ScrollingMovementMethod
 import android.view.Gravity
@@ -231,5 +232,11 @@ internal class SingleLineFittingEditText(
 
         setPadding(paddingLeft, vertical, paddingRight, vertical)
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+    }
+
+    // TextView reports its cursor, which sits far outside a centred single-line field until the
+    // text first scrolls to it, and arrow-key focus search then starts from there.
+    override fun getFocusedRect(r: Rect) {
+        if (fitsSingleLine) getDrawingRect(r) else super.getFocusedRect(r)
     }
 }

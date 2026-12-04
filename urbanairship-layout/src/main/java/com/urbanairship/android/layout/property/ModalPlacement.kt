@@ -10,8 +10,6 @@ import com.urbanairship.json.JsonException
 import com.urbanairship.json.JsonMap
 import com.urbanairship.json.JsonValue
 import com.urbanairship.json.optionalField
-import com.urbanairship.json.optionalList
-import com.urbanairship.json.optionalMap
 import com.urbanairship.json.requireField
 
 /** @hide */
@@ -42,19 +40,13 @@ public class ModalPlacement(
         private const val KEY_BACKGROUND_COLOR = "background_color"
         private const val KEY_SHADE_COLOR = "shade_color"
         private const val KEY_SHADOW = "shadow"
-        private const val KEY_SELECTORS = "selectors"
         private const val KEY_TRANSITION = "transition"
 
         @Throws(JsonException::class)
         public fun fromJson(json: JsonValue): ModalPlacement {
             val content = json.requireMap()
 
-            val shadow = content
-                .optionalMap(KEY_SHADOW)
-                ?.optionalList(KEY_SELECTORS)
-                ?.map(ShadowSelector::fromJson)
-                ?.firstOrNull { it.platform == null || it.platform == Platform.ANDROID }
-                ?.shadow
+            val shadow = content[KEY_SHADOW]?.let(Shadow::fromSelectorsJson)
 
             return ModalPlacement(
                 size = ConstrainedSize.fromJson(content.require(KEY_SIZE)),

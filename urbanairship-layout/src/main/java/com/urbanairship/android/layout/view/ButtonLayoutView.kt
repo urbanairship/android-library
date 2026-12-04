@@ -3,6 +3,7 @@ package com.urbanairship.android.layout.view
 
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Rect
 import android.graphics.drawable.RippleDrawable
 import android.os.Bundle
 import android.view.MotionEvent
@@ -12,6 +13,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.FrameLayout.LayoutParams.MATCH_PARENT
+import androidx.annotation.VisibleForTesting
 import androidx.core.content.ContextCompat
 import androidx.core.view.isVisible
 import com.urbanairship.android.layout.environment.ThomasState
@@ -31,6 +33,7 @@ import com.urbanairship.android.layout.util.isWithinClickableDescendantOf
 import com.urbanairship.android.layout.util.ifNotEmpty
 import com.urbanairship.android.layout.util.isActionDown
 import com.urbanairship.android.layout.util.isActionUp
+import com.urbanairship.android.layout.widget.ShadowPassThrough
 import com.urbanairship.android.layout.widget.BackgroundsPainter
 import com.urbanairship.android.layout.widget.backgroundsBoxHeight
 import com.urbanairship.android.layout.widget.backgroundsBoxWidth
@@ -53,7 +56,7 @@ internal class ButtonLayoutView(
     val model: ButtonLayoutModel,
     viewEnvironment: ViewEnvironment,
     val itemProperties: ItemProperties?
-) : FrameLayout(context), BaseView, TappableView, ShrinkableView, Clippable {
+) : FrameLayout(context), BaseView, TappableView, ShadowPassThrough, ShrinkableView, Clippable {
 
     private val isButtonForAccessibility: Boolean
         get() = when (model.viewInfo.accessibilityRole) {
@@ -63,6 +66,20 @@ internal class ButtonLayoutView(
         }
 
     private val view = model.view.createView(context, viewEnvironment, itemProperties)
+
+    override val shadowContent: View get() = view
+
+    /**
+     * Whether this is a container with no description, which a screen reader passes over for the
+     * controls inside. With no screen reader running it stays focusable, as a D-pad has no other way to press it.
+     */
+    private var yieldsFocusToScreenReader = false
+
+    private val accessibilityManager: AccessibilityManager?
+        get() = ContextCompat.getSystemService(context, AccessibilityManager::class.java)
+
+    private val touchExplorationListener =
+        AccessibilityManager.TouchExplorationStateChangeListener { enabled -> isFocusable = !enabled }
 
     private val rippleAnimationDuration =
         resources.getInteger(android.R.integer.config_shortAnimTime).milliseconds
@@ -113,7 +130,8 @@ internal class ButtonLayoutView(
             view.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_AUTO
         } else {
             this.isClickable = false
-            this.isFocusable = false
+            this.isFocusable = !context.isTouchExplorationEnabled
+            yieldsFocusToScreenReader = true
 
             // Hide the parent and allow focus to pass through to its children.
             this.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -142,6 +160,18 @@ internal class ButtonLayoutView(
                 LayoutUtils.updateBackground(this@ButtonLayoutView, baseBackground, old, new)
             }
         }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (!yieldsFocusToScreenReader) return
+        isFocusable = !context.isTouchExplorationEnabled
+        accessibilityManager?.addTouchExplorationStateChangeListener(touchExplorationListener)
+    }
+
+    override fun onDetachedFromWindow() {
+        accessibilityManager?.removeTouchExplorationStateChangeListener(touchExplorationListener)
+        super.onDetachedFromWindow()
     }
 
     /** True while a press that began within this view (and not on a clickable descendant) is in progress. */
@@ -192,6 +222,34 @@ internal class ButtonLayoutView(
     override fun isShrinkable(): Boolean = model.isShrinkable
 
     override fun isShrinkable(horizontal: Boolean): Boolean = model.isShrinkable && view.shrinksAlong(horizontal)
+
+    /** Whether Up and Down searches place this button on its top edge, so focus can pass between it and what it wraps. */
+    @VisibleForTesting
+    internal var placesFocusOnTopEdge = true
+
+    /** The direction of the focus search under way. Between searches it keeps the last search's direction. */
+    private var searchDirection = 0
+
+    // FocusFinder hands every view the direction here before it reads any view's focused rect.
+    override fun addFocusables(views: ArrayList<View>, direction: Int, focusableMode: Int) {
+        searchDirection = direction
+        super.addFocusables(views, direction, focusableMode)
+    }
+
+    // FocusFinder only moves to a rect past the focused one's edge, so a line across the top edge is
+    // what lets Up and Down pass between this button and what it wraps. Left and Right need the bounds.
+    override fun getFocusedRect(r: Rect) {
+        val vertical = searchDirection == FOCUS_UP || searchDirection == FOCUS_DOWN
+        if (placesFocusOnTopEdge && vertical && isFocusable && wrapsFocusableView()) {
+            // Straddles the edge: a line wholly above it lies inside a control touching this one from above.
+            r.set(0, -1, width, 1)
+        } else {
+            super.getFocusedRect(r)
+        }
+    }
+
+    private fun wrapsFocusableView(): Boolean =
+        ArrayList<View>().also { view.addFocusables(it, searchDirection) }.isNotEmpty()
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
         super.onLayout(changed, l, t, r, b)

@@ -194,7 +194,7 @@ public class ThomasStateScopesTest {
 
         scopes.add(makeThomasState(null, SharedState(State.Layout(identifier = "late")), null, null, null), lateNested)
 
-        assertTrue(lateNested.isReleased)
+        assertTrue(lateNested.isReleased.value)
         assertEquals(emptyList<StateFlow<ThomasState>>(), scopes.scopes)
     }
 

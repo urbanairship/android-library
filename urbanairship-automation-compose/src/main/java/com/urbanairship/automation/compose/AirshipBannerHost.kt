@@ -253,7 +253,15 @@ private fun BannerContent(
 
     // Absolute alignment and offset are used below because the banner view reports its frame
     // bounds in absolute (physical) coordinates, which should not be mirrored in RTL layouts.
-    Box(modifier = modifier, contentAlignment = AbsoluteAlignment.TopLeft) {
+    Box(
+        // Faded here rather than on the frame-sized wrapper below: an alpha below 1 draws the
+        // layer offscreen at its own size, which would cut off the placement's shadow.
+        modifier = modifier.graphicsLayer {
+            val activeEffect = if (pendingDismissal != null) bannerTransition?.exit else bannerTransition?.enter
+            if (activeEffect is BannerTransitionEffect.Fade) alpha = 1f - transition.value
+        },
+        contentAlignment = AbsoluteAlignment.TopLeft
+    ) {
         Box(
             modifier = Modifier
                 // Position and size this wrapper to the measured banner frame (or the full host,
@@ -267,9 +275,7 @@ private fun BannerContent(
                     // which is exactly the phase `pendingDismissal` already distinguishes.
                     val activeEffect = if (pendingDismissal != null) bannerTransition?.exit else bannerTransition?.enter
                     when (activeEffect) {
-                        is BannerTransitionEffect.Fade -> {
-                            alpha = 1f - transition.value
-                        }
+                        is BannerTransitionEffect.Fade -> {}
                         is BannerTransitionEffect.Slide -> {
                             // Slide in from (and out to) the banner's placement edge.
                             val slideOffset = transition.value * frameDistance() * dismissDirection
