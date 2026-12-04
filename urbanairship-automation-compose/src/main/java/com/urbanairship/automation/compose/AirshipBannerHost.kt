@@ -47,7 +47,7 @@ import com.urbanairship.android.layout.property.BannerPlacement
 import com.urbanairship.android.layout.property.HorizontalPosition
 import com.urbanairship.android.layout.property.VerticalPosition
 import com.urbanairship.android.layout.ui.BannerLayout
-import com.urbanairship.android.layout.ui.setBannerHostTranslationY
+import com.urbanairship.android.layout.ui.setBannerHostTranslation
 import com.urbanairship.util.Clock
 import kotlin.math.abs
 import kotlin.time.Duration
@@ -296,7 +296,7 @@ private fun BannerContent(
                         Orientation.Horizontal -> translationX += dragOffset.value
                     }
                     // The view's window location follows this translation; it measures its insets where it rests.
-                    view.setBannerHostTranslationY(translationY)
+                    view.setBannerHostTranslation(translationX, translationY)
                 }
                 .draggable(
                     state = rememberDraggableState { delta ->

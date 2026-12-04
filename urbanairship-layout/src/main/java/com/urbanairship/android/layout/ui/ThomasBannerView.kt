@@ -8,6 +8,8 @@ import com.urbanairship.android.layout.property.NamedColorsContext
 import com.urbanairship.android.layout.property.BannerPlacement
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Point
+import android.graphics.PointF
 import android.graphics.Rect
 import android.transition.TransitionManager
 import android.view.KeyEvent
@@ -176,14 +178,26 @@ public class ThomasBannerView internal constructor(
     private var clearedAboveWindowBottom = 0
 
     /**
-     * How far the host has moved this view down from where it rests, in pixels; negative is up.
+     * How far the host has moved this view from where it rests, in pixels, by a slide or drag.
      *
      * A host that slides or drags the banner sets this before it moves it, so a drag doesn't read as
-     * a host that ends above the window's bottom. Compose places an `AndroidView` at its translated
+     * the host itself sitting somewhere else. Compose places an `AndroidView` at its translated
      * position, so the view can't tell the two apart from its window location alone; the move's
      * global layout then re-applies the insets.
      */
-    internal var hostTranslationY: Float = 0f
+    internal var hostTranslation: PointF = PointF(0f, 0f)
+
+    /**
+     * Returns this view's window location where it rests: where the host places it, without the
+     * host's slide or drag.
+     *
+     * @return the resting left and top in window pixels.
+     */
+    private fun restingWindowLocation(): Point {
+        val location = IntArray(2)
+        getLocationInWindow(location)
+        return Point(location[0] - hostTranslation.x.roundToInt(), location[1] - hostTranslation.y.roundToInt())
+    }
 
     /**
      * Re-applies the insets when a layout changes how much of the IME or the window's bottom the banner covers.
@@ -236,39 +250,26 @@ public class ThomasBannerView internal constructor(
      */
     private fun aboveWindowBottom(): Int {
         if (!isLaidOut) return 0
-        val location = IntArray(2)
-        getLocationInWindow(location)
-        val restingTop = location[1] - hostTranslationY.roundToInt()
-        return maxOf(0, rootView.height - (restingTop + height))
+        return maxOf(0, rootView.height - (restingWindowLocation().y + height))
     }
 
     /** The frame's distance from each window edge when its insets were last applied, or null before its first layout. */
     private var handedForDistance: Insets? = null
 
     /**
-     * Returns the frame's distance from each window edge where the banner rests: this view against
-     * the window edge its placement is anchored to, or centred on an axis it isn't anchored on.
-     *
-     * Worked out from layout sizes rather than the view's window location, which follows a host's
-     * slide or drag of an ancestor.
+     * Returns the frame's distance from each window edge where the banner rests, wherever the host
+     * places it in the window.
      *
      * @return the distance in pixels, or null before the frame is laid out.
      */
     private fun frameWindowDistance(): Insets? {
         val frame = bannerFrame?.takeIf { it.isLaidOut } ?: return null
-        val windowWidth = rootView.width
-        val windowHeight = rootView.height
-        val viewTop = when (shownPlacement.position.vertical) {
-            VerticalPosition.TOP -> 0
-            VerticalPosition.BOTTOM -> windowHeight - clearedAboveWindowBottom - height
-            VerticalPosition.CENTER -> (windowHeight - height) / 2
-        }
-        val viewLeft = (windowWidth - width) / 2
+        val resting = restingWindowLocation()
         return Insets.of(
-            viewLeft + frame.left,
-            viewTop + frame.top,
-            windowWidth - viewLeft - frame.right,
-            windowHeight - viewTop - frame.bottom
+            resting.x + frame.left,
+            resting.y + frame.top,
+            rootView.width - (resting.x + frame.right),
+            rootView.height - (resting.y + frame.bottom)
         )
     }
 
@@ -501,14 +502,15 @@ public class ThomasBannerView internal constructor(
 }
 
 /**
- * Tells a banner view how far its host has moved it down from where it rests; negative is up.
+ * Tells a banner view how far its host has moved it from where it rests.
  *
- * Call it whenever a slide or drag changes the vertical translation, so the banner measures its
- * insets where it rests rather than where the drag has put it. Does nothing for other views.
+ * Call it whenever a slide or drag changes the translation, so the banner measures its insets
+ * where it rests rather than where the drag has put it. Does nothing for other views.
  *
+ * @param translationX the host's horizontal translation of the banner, in pixels.
  * @param translationY the host's vertical translation of the banner, in pixels.
  */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun View.setBannerHostTranslationY(translationY: Float) {
-    (this as? ThomasBannerView)?.hostTranslationY = translationY
+public fun View.setBannerHostTranslation(translationX: Float, translationY: Float) {
+    (this as? ThomasBannerView)?.hostTranslation = PointF(translationX, translationY)
 }

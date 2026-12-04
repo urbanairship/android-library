@@ -93,7 +93,8 @@ public class ThomasBannerSafeAreaTest {
      * A banner at [horizontal] and [vertical] whose placement has [fields], holding a container
      * whose one item respects every edge, that the host dispatches [received] to.
      *
-     * The banner sits at the bottom of a host that ends [hostBottomInset] pixels above the window's bottom.
+     * The banner sits in a host that starts [hostTopInset] pixels below the window's top and
+     * [hostLeftInset] from its left, and ends [hostBottomInset] pixels above the window's bottom.
      * Unless [dispatchAfterLayout] is false, the host dispatches [received] again once laid out.
      */
     private fun banner(
@@ -104,6 +105,8 @@ public class ThomasBannerSafeAreaTest {
         size: String = """{"width": "100%", "height": "auto"}""",
         rtl: Boolean = false,
         hostBottomInset: Int = 0,
+        hostTopInset: Int = 0,
+        hostLeftInset: Int = 0,
         dispatchAfterLayout: Boolean = true
     ): ThomasBannerView {
         val scene = """
@@ -133,7 +136,7 @@ public class ThomasBannerSafeAreaTest {
         val banner = ThomasBannerView(activity, model, layout.presentation as BannerPresentation, viewEnv)
         activity.setContentView(FrameLayout(activity).apply {
             if (rtl) layoutDirection = View.LAYOUT_DIRECTION_RTL
-            setPadding(0, 0, 0, hostBottomInset)
+            setPadding(hostLeftInset, hostTopInset, 0, hostBottomInset)
             val gravity = if (vertical == "top") Gravity.TOP else Gravity.BOTTOM
             addView(banner, FrameLayout.LayoutParams(300, ViewGroup.LayoutParams.WRAP_CONTENT, gravity))
         })
@@ -143,6 +146,15 @@ public class ThomasBannerSafeAreaTest {
             settle()
         }
         return banner
+    }
+
+    /** Slides or drags the banner by [x] and [y] pixels the way `AirshipBannerHost` does: told first, then moved. */
+    private fun moveHost(banner: ThomasBannerView, x: Float = 0f, y: Float = 0f) {
+        banner.setBannerHostTranslation(x, y)
+        (banner.parent as View).translationX = x
+        (banner.parent as View).translationY = y
+        banner.viewTreeObserver.dispatchOnGlobalLayout()
+        settle()
     }
 
     private fun padding(banner: View) =
@@ -386,11 +398,23 @@ public class ThomasBannerSafeAreaTest {
                "margin": {"top": 10, "start": 0, "end": 0, "bottom": 0}"""
         )
 
-        (banner.parent as View).translationY = -100f
-        banner.viewTreeObserver.dispatchOnGlobalLayout()
-        settle()
+        moveHost(banner, y = -100f)
 
         assertEquals(40, item(banner).top)
+    }
+
+    @Test
+    @Config(qualifiers = "w300dp-h800dp-mdpi")
+    public fun testAutoHandsTheSameInsetsWhileTheHostSwipesTheBannerSideways() {
+        val banner = banner(
+            """"safe_area_insets": {"type": "auto"}, "size_relative_to": {"type": "window"},
+               "margin": {"top": 10, "start": 0, "end": 0, "bottom": 0}"""
+        )
+
+        moveHost(banner, x = -100f)
+
+        assertEquals(20, item(banner).left)
+        assertEquals(290, item(banner).right)
     }
 
     @Test
@@ -403,12 +427,51 @@ public class ThomasBannerSafeAreaTest {
         )
         assertEquals(82, frame(banner).height)
 
-        banner.hostTranslationY = -20f
-        (banner.parent as View).translationY = -20f
-        banner.viewTreeObserver.dispatchOnGlobalLayout()
-        settle()
+        moveHost(banner, y = -20f)
 
         assertEquals(82, frame(banner).height)
+    }
+
+    @Test
+    @Config(qualifiers = "w300dp-h800dp-mdpi")
+    public fun testAutoHandsABottomBannerOnlyTheInsetBelowAHostThatEndsAboveTheWindowBottom() {
+        val banner = banner(
+            """"safe_area_insets": {"type": "auto"}, "size_relative_to": {"type": "window"},
+               "margin": {"top": 0, "start": 0, "end": 0, "bottom": 0}""",
+            vertical = "bottom",
+            hostBottomInset = 20
+        )
+        assertEquals(62, frame(banner).height)
+
+        moveHost(banner, y = -20f)
+
+        assertEquals(62, frame(banner).height)
+    }
+
+    @Test
+    @Config(qualifiers = "w300dp-h800dp-mdpi")
+    public fun testAutoHandsATopBannerNothingAtTheTopWhenItsHostStartsBelowTheStatusBar() {
+        val banner = banner(
+            """"safe_area_insets": {"type": "auto"}, "size_relative_to": {"type": "window"},
+               "margin": {"top": 10, "start": 0, "end": 0, "bottom": 0}""",
+            hostTopInset = 200
+        )
+
+        assertEquals(0, item(banner).top)
+        assertEquals(20, item(banner).left)
+    }
+
+    @Test
+    @Config(qualifiers = "w300dp-h800dp-mdpi")
+    public fun testAutoHandsNothingOnASideItsHostKeepsTheBannerAwayFrom() {
+        val banner = banner(
+            """"safe_area_insets": {"type": "auto"}, "size_relative_to": {"type": "window"},
+               "margin": {"top": 10, "start": 0, "end": 0, "bottom": 0}""",
+            hostLeftInset = 40
+        )
+
+        assertEquals(0, item(banner).left)
+        assertEquals(40, item(banner).top)
     }
 
     @Test
