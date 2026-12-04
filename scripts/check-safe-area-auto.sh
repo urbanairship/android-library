@@ -19,7 +19,8 @@ PUSHED=/sdcard/Android/data/$APP/files/agent_layouts
 REF="$(grep -v '^#' "$REPO_ROOT/layouts.version" | grep -v '^[[:space:]]*$' | head -1)"
 LAYOUTS_REPO_URL="${LAYOUTS_REPO_URL:-https://github.com/urbanairship/thomas-layouts.git}"
 
-LAYOUTS="$(mktemp -d)"
+# Resolved, as node resolves the checker's own path: under /var the checker would skip its run and pass.
+LAYOUTS="$(cd "$(mktemp -d)" && pwd -P)"
 trap 'rm -rf "$LAYOUTS"' EXIT
 git -C "$LAYOUTS" init --quiet
 git -C "$LAYOUTS" fetch --quiet --depth 1 "$LAYOUTS_REPO_URL" "$REF"
@@ -33,8 +34,16 @@ for scene in "$LAYOUTS"/modal/safe-area-auto-*.yml; do
   "$ADB" push "$scene" "$PUSHED/$name.yml" >/dev/null
   "$ADB" shell am force-stop "$APP"
   "$ADB" shell am start -W -n "$APP/com.urbanairship.devapp.thomas.PreviewActivity" --es layout_path "$name.yml" >/dev/null
-  # Long enough for the modal's enter transition to finish.
-  sleep 3
+  # Retakes the screenshot until the frame and its red bars are drawn, up to 20 seconds.
+  for _ in $(seq 20); do
+    sleep 1
+    "$ADB" exec-out screencap -p > "$OUT/$name.png"
+    node --input-type=module -e "
+      const { measureScreenshot } = await import('$LAYOUTS/scripts/check-safe-area-auto.mjs')
+      measureScreenshot('$OUT/$name.png')" 2>/dev/null && break
+  done
+  # Lets the enter transition finish once the frame is up.
+  sleep 2
   "$ADB" exec-out screencap -p > "$OUT/$name.png"
 done
 "$ADB" shell am force-stop "$APP"

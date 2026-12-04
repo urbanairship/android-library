@@ -299,7 +299,16 @@ internal class ModalView(
         val distance = Insets.of(modalFrame.left, modalFrame.top, width - modalFrame.right, height - modalFrame.bottom)
         if (distance == frameDistance) return
         frameDistance = distance
-        receivedInsets?.let { ViewCompat.dispatchApplyWindowInsets(this, it) }
+        val insets = receivedInsets ?: return
+        ViewCompat.dispatchApplyWindowInsets(this, insets)
+        // Mid-layout, a relayout the scene requests for its new insets stops at this view and is
+        // never run, so it is run here; the frame keeps its size, as handed insets pad inside it.
+        if (!modalFrame.isLayoutRequested) return
+        modalFrame.measure(
+            MeasureSpec.makeMeasureSpec(modalFrame.width, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(modalFrame.height, MeasureSpec.EXACTLY)
+        )
+        modalFrame.layout(modalFrame.left, modalFrame.top, modalFrame.right, modalFrame.bottom)
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {

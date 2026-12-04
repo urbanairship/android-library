@@ -234,19 +234,29 @@ public class ThomasBannerView internal constructor(
     private var handedForDistance: Insets? = null
 
     /**
-     * Returns the frame's distance from each window edge, from layout positions so an enter
-     * transition's translation doesn't count.
+     * Returns the frame's distance from each window edge where the banner rests: this view against
+     * the window edge its placement is anchored to, or centred on an axis it isn't anchored on.
+     *
+     * Worked out from layout sizes rather than the view's window location, which follows a host's
+     * slide or drag of an ancestor.
      *
      * @return the distance in pixels, or null before the frame is laid out.
      */
     private fun frameWindowDistance(): Insets? {
         val frame = bannerFrame?.takeIf { it.isLaidOut } ?: return null
-        val origin = IntArray(2).also(::getLocationInWindow)
+        val windowWidth = rootView.width
+        val windowHeight = rootView.height
+        val viewTop = when (shownPlacement.position.vertical) {
+            VerticalPosition.TOP -> 0
+            VerticalPosition.BOTTOM -> windowHeight - clearedAboveWindowBottom - height
+            VerticalPosition.CENTER -> (windowHeight - height) / 2
+        }
+        val viewLeft = (windowWidth - width) / 2
         return Insets.of(
-            origin[0] + frame.left,
-            origin[1] + frame.top,
-            rootView.width - origin[0] - frame.right,
-            rootView.height - origin[1] - frame.bottom
+            viewLeft + frame.left,
+            viewTop + frame.top,
+            windowWidth - viewLeft - frame.right,
+            windowHeight - viewTop - frame.bottom
         )
     }
 

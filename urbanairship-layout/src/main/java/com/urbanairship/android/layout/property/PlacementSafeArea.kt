@@ -52,8 +52,9 @@ public data class PlacementSafeArea internal constructor(
      * @param received the safe-area insets the placement received.
      * @param marginPx the placement's margin on each physical edge, in pixels.
      * @param isRtl whether the placement lays out right-to-left, which decides the side of start and end.
-     * @param frameDistance the laid-out frame's distance from each physical window edge, in pixels,
-     * or null before the frame is laid out; read only under `auto`.
+     * @param frameDistance the laid-out frame's distance from each physical edge of the region
+     * [received] is measured from, in pixels, or null before the frame is laid out; read only under
+     * `auto`. A frame past an edge hands that edge's whole inset, never more.
      * @return the insets on each physical edge.
      */
     internal fun handed(received: Insets, marginPx: Insets, isRtl: Boolean, frameDistance: Insets?): Insets {
@@ -134,11 +135,12 @@ public data class PlacementSafeArea internal constructor(
             )
         }
 
+        /** Returns [insets] less [less] on each edge, where a negative [less] counts as 0 so nothing grows past its inset. */
         private fun minus(insets: Insets, less: Insets): Insets = Insets.of(
-            (insets.left - less.left).coerceAtLeast(0),
-            (insets.top - less.top).coerceAtLeast(0),
-            (insets.right - less.right).coerceAtLeast(0),
-            (insets.bottom - less.bottom).coerceAtLeast(0)
+            (insets.left - less.left.coerceAtLeast(0)).coerceAtLeast(0),
+            (insets.top - less.top.coerceAtLeast(0)).coerceAtLeast(0),
+            (insets.right - less.right.coerceAtLeast(0)).coerceAtLeast(0),
+            (insets.bottom - less.bottom.coerceAtLeast(0)).coerceAtLeast(0)
         )
 
         private fun fills(

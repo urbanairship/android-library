@@ -148,6 +148,17 @@ public class SafeAreaInsetsTest {
     }
 
     @Test
+    public fun testAutoHandsNoMoreThanTheInsetFromAFramePastTheEdge() {
+        val safeArea = modal("""$card, "position": {"horizontal": "center", "vertical": "top"},
+            "safe_area_insets": {"type": "auto"}, "size_relative_to": {"type": "window"}""").safeArea
+
+        assertEquals(
+            Insets.of(20, 50, 10, 0),
+            safeArea.handed(insets, Insets.NONE, isRtl = false, frameDistance = Insets.of(-5, -30, -5, -30))
+        )
+    }
+
+    @Test
     public fun testAutoOnATopPinnedModalHandsTheTopOnly() {
         val safeArea = modal("""$card, "position": {"horizontal": "center", "vertical": "top"},
             "safe_area_insets": {"type": "auto"}, "size_relative_to": {"type": "window"}""").safeArea

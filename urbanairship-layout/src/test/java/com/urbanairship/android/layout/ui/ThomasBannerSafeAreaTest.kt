@@ -378,6 +378,21 @@ public class ThomasBannerSafeAreaTest {
     }
 
     @Test
+    @Config(qualifiers = "w300dp-h800dp-mdpi")
+    public fun testAutoHandsTheSameInsetsWhileTheHostSlidesTheBanner() {
+        val banner = banner(
+            """"safe_area_insets": {"type": "auto"}, "size_relative_to": {"type": "window"},
+               "margin": {"top": 10, "start": 0, "end": 0, "bottom": 0}"""
+        )
+
+        (banner.parent as View).translationY = -100f
+        banner.viewTreeObserver.dispatchOnGlobalLayout()
+        settle()
+
+        assertEquals(40, item(banner).top)
+    }
+
+    @Test
     public fun testABottomBannerClearsTheKeyboardWhetherOrNotItsBottomIsKeptClear() {
         val withKeyboard = WindowInsetsCompat.Builder()
             .setInsets(WindowInsetsCompat.Type.systemBars(), bars)

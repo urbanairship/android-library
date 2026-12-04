@@ -291,6 +291,24 @@ public class ModalSafeAreaTest {
     }
 
     @Test
+    public fun testAutoLaysTheSceneOutAgainWhenALayoutMovesTheFrameOutOfTheInset() {
+        val modal = modal(""""size": {"width": "100%", "height": "99%"}, "safe_area_insets": {"type": "auto"},
+            "size_relative_to": {"type": "window"}""")
+
+        // Taller than the window the frame's size comes from, so the centred frame clears the top inset.
+        // One pass by hand, since a later traversal would hide a relayout this pass left undone.
+        modal.measure(
+            View.MeasureSpec.makeMeasureSpec(300, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(900, View.MeasureSpec.EXACTLY)
+        )
+        modal.layout(0, 0, 300, 900)
+
+        assertEquals(Rect(0, 54, 300, 846), bounds(modal.frameView))
+        assertEquals(0, item(modal).top)
+        assertEquals(emptyList<View>(), modal.descendants().filter { it.isLayoutRequested }.toList())
+    }
+
+    @Test
     public fun testAutoOnACentred90PercentModalHandsOnlyThePartOfTheTopInsetItCovers() {
         val modal = modal(""""size": {"width": "100%", "height": "90%"}, "safe_area_insets": {"type": "auto"},
             "size_relative_to": {"type": "window"}""")
