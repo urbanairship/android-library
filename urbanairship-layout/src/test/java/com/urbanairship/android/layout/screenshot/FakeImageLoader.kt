@@ -126,7 +126,7 @@ private fun withAlpha(color: Int, alpha: Int): Int =
  * The shared `test-layout.internal` placeholder convention (also implemented in the devapp and on
  * iOS/web): `https://test-layout.internal/{width}/{height}/{color}/{border}`, dp/points, unscaled.
  */
-private data class TestLayoutSpec(val width: Int, val height: Int, val color: Int, val border: Float) {
+internal data class TestLayoutSpec(val width: Int, val height: Int, val color: Int, val border: Float) {
     companion object {
         private const val HOST = "test-layout.internal"
 

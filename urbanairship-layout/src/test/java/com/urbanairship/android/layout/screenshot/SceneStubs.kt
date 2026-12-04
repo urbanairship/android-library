@@ -13,7 +13,8 @@ import com.urbanairship.json.JsonValue
  * screenshot exercise sizing and cropping for content the renderer could not otherwise draw here:
  *
  *  - image, video, YouTube and Vimeo media all become image media pointing at [PLACEHOLDER_URL], so
- *    a frame never lands at a random playback phase. On Android this is load-bearing rather than
+ *    a frame never lands at a random playback phase. A sized `test-layout.internal` image URL is
+ *    kept, since [FakeImageLoader] draws it locally. On Android this is load-bearing rather than
  *    cosmetic: video/Vimeo/YouTube media and any `.svg` image are routed to a WebView by
  *    `MediaView`, and Robolectric draws no WebView content at all.
  *  - pager `automated_actions` are dropped, so stories hold their first page.
@@ -60,15 +61,15 @@ internal object SceneStubs {
             "media" -> {
                 val mediaType = entries["media_type"]?.string
                 if (mediaType in STILL_MEDIA || mediaType in ANIMATED_MEDIA) {
-                    stubs += if (mediaType in ANIMATED_MEDIA) Stubs.ANIMATED else Stubs.IMAGES
+                    val note = if (mediaType in ANIMATED_MEDIA) Stubs.ANIMATED else Stubs.IMAGES
+                    if (note == Stubs.ANIMATED) stubs += note
                     entries["media_type"] = JsonValue.wrap("image")
-                    entries["url"] = JsonValue.wrap(PLACEHOLDER_URL)
-                    entries["url_selectors"]?.let { entries["url_selectors"] = rewriteSelectors(it) }
+                    entries["url"] = stubUrl(entries["url"], stubs, note)
+                    entries["url_selectors"]?.let { entries["url_selectors"] = rewriteSelectors(it, stubs, note) }
                 }
             }
             "url" -> if (entries["url"]?.isString == true) {
-                stubs += Stubs.IMAGES
-                entries["url"] = JsonValue.wrap(PLACEHOLDER_URL)
+                entries["url"] = stubUrl(entries["url"], stubs)
             }
             "web_view" -> stubs += Stubs.WEB_VIEW
         }
@@ -97,10 +98,9 @@ internal object SceneStubs {
         node.isJsonMap -> {
             val entries = node.optMap().map.toMutableMap()
             if (entries["url"]?.isString == true) {
-                stubs += Stubs.IMAGES
-                entries["url"] = JsonValue.wrap(PLACEHOLDER_URL)
+                entries["url"] = stubUrl(entries["url"], stubs)
             }
-            entries["url_selectors"]?.let { entries["url_selectors"] = rewriteSelectors(it) }
+            entries["url_selectors"]?.let { entries["url_selectors"] = rewriteSelectors(it, stubs) }
             val builder = JsonMap.newBuilder()
             entries.forEach { (key, value) -> builder.put(key, rewriteOverrides(value, stubs)) }
             JsonValue.wrap(builder.build())
@@ -108,15 +108,37 @@ internal object SceneStubs {
         else -> node
     }
 
-    /** A media node can carry per-locale or per-orientation URLs; all of them get the placeholder. */
-    private fun rewriteSelectors(selectors: JsonValue): JsonValue =
+    /** A media node can carry per-locale or per-orientation URLs; each is stubbed like a lone `url`. */
+    private fun rewriteSelectors(
+        selectors: JsonValue,
+        stubs: MutableSet<String>,
+        note: String = Stubs.IMAGES,
+    ): JsonValue =
         JsonValue.wrap(
             selectors.optList().list.map { selector ->
                 val entries = selector.optMap().map.toMutableMap()
-                entries["url"] = JsonValue.wrap(PLACEHOLDER_URL)
+                entries["url"] = stubUrl(entries["url"], stubs, note)
                 val builder = JsonMap.newBuilder()
                 entries.forEach { (key, value) -> builder.put(key, value) }
                 JsonValue.wrap(builder.build())
             }
         )
+
+    /**
+     * Returns [url] unchanged when [FakeImageLoader] draws it to the size it names, otherwise
+     * [PLACEHOLDER_URL], recording [note] in [stubs].
+     *
+     * A `test-layout.internal/{width}/{height}/...` URL keeps the picture iOS and web draw, so a
+     * scene about an image's aspect ratio isn't flattened to the default placeholder's.
+     *
+     * @param url the node's `url` value, if any
+     * @param stubs the stub notes collected for this scene
+     * @param note the note a replaced URL records
+     * @returns the URL the capture should load
+     */
+    private fun stubUrl(url: JsonValue?, stubs: MutableSet<String>, note: String = Stubs.IMAGES): JsonValue {
+        if (url?.string?.let(TestLayoutSpec::parse) != null) return url
+        stubs += note
+        return JsonValue.wrap(PLACEHOLDER_URL)
+    }
 }
