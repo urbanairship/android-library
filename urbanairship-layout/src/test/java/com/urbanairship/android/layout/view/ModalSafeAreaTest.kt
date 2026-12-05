@@ -81,20 +81,23 @@ public class ModalSafeAreaTest {
 
     /**
      * A modal whose placement has [fields], holding a container with one item that respects every
-     * edge, [itemHeight] tall and pinned to [itemVertical], laid out under [insets].
+     * edge, [itemHeight] tall (or sized by [itemSize]) and pinned to [itemVertical], laid out under
+     * [insets], which arrive after a first layout unless [insetsFirst].
      */
     private fun modal(
         fields: String,
         insets: WindowInsetsCompat = windowInsets,
         itemVertical: String = "top",
-        itemHeight: Int = 48
+        itemHeight: Int = 48,
+        itemSize: String = """"width": "100%", "height": $itemHeight""",
+        insetsFirst: Boolean = false
     ): ModalView {
         val scene = """
             {"version": 1,
              "presentation": {"type": "modal", "default_placement": {$fields}},
              "view": {"type": "container", "items": [{
                "position": {"horizontal": "center", "vertical": "$itemVertical"},
-               "size": {"width": "100%", "height": $itemHeight},
+               "size": {$itemSize},
                "view": {"type": "empty_view"}
              }]}}
         """.trimIndent()
@@ -110,11 +113,12 @@ public class ModalSafeAreaTest {
         val model = LayoutViewModel().getOrCreateModel(layout.view, environment)
         val view = ModalView(activity, model, layout.presentation as ModalPresentation, viewEnv)
         ViewCompat.setOnApplyWindowInsetsListener(view) { _, received -> view.applySafeArea(received, fitsDecor = false) }
+        if (insetsFirst) ViewCompat.dispatchApplyWindowInsets(view, insets)
         activity.setContentView(FrameLayout(activity).apply {
             addView(view, FrameLayout.LayoutParams(300, 800))
         })
         settle()
-        ViewCompat.dispatchApplyWindowInsets(view, insets)
+        if (!insetsFirst) ViewCompat.dispatchApplyWindowInsets(view, insets)
         settle()
         return view
     }
@@ -211,11 +215,11 @@ public class ModalSafeAreaTest {
     }
 
     @Test
-    public fun testAShortAutoHeightCardIsCentredInTheWindowAndMovesInOnlyTheSidesItCrosses() {
+    public fun testAShortAutoHeightCardIsCentredInTheWindowAndKeepsItsDeclaredWidth() {
         val card = """"size": {"width": "90%", "height": "auto"}, "size_relative_to": {"type": "window"}"""
 
         val auto = modal("""$card, "safe_area_insets": {"type": "auto"}""", itemHeight = 82)
-        assertEquals("only the left side crosses its inset", Rect(20, 359, 285, 441), bounds(auto.frameView))
+        assertEquals("a declared width isn't clipped for the safe area", Rect(15, 359, 285, 441), bounds(auto.frameView))
 
         val topRespected = modal("""$card, "safe_area_insets": {"type": "per_edge", "top": "respect",
             "bottom": "cascade", "start": "cascade", "end": "cascade"}""", itemHeight = 82)
@@ -275,12 +279,66 @@ public class ModalSafeAreaTest {
     }
 
     @Test
-    public fun testAutoOnACentredCardHandsNothing() {
+    public fun testAutoOnACentredCardHandsOnlyHowFarItReachesIntoEachInset() {
         val modal = modal(""""size": {"width": "90%", "height": "auto"}, "safe_area_insets": {"type": "auto"},
             "size_relative_to": {"type": "window"}""")
 
         assertEquals(0, item(modal).top)
-        assertEquals(0, item(modal).left)
+        assertEquals("15 from the left edge, under a 20 inset", 5, item(modal).left)
+    }
+
+    @Test
+    public fun testAutoOnACentred99PercentModalIsNotClippedAndHandsItsOverlap() {
+        val modal = modal(""""size": {"width": "100%", "height": "99%"}, "safe_area_insets": {"type": "auto"},
+            "size_relative_to": {"type": "window"}""")
+
+        assertEquals(Rect(0, 4, 300, 796), bounds(modal.frameView))
+        assertEquals(46, item(modal).top)
+        assertEquals(20, item(modal).left)
+    }
+
+    @Test
+    public fun testAutoLaysTheSceneOutAgainWhenALayoutMovesTheFrameOutOfTheInset() {
+        val modal = modal(""""size": {"width": "100%", "height": "99%"}, "safe_area_insets": {"type": "auto"},
+            "size_relative_to": {"type": "window"}""")
+
+        // Taller than the window the frame's size comes from, so the centred frame clears the top inset.
+        // One pass by hand, since a later traversal would hide a relayout this pass left undone.
+        modal.measure(
+            View.MeasureSpec.makeMeasureSpec(300, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(900, View.MeasureSpec.EXACTLY)
+        )
+        modal.layout(0, 0, 300, 900)
+
+        assertEquals(Rect(0, 54, 300, 846), bounds(modal.frameView))
+        assertEquals(0, item(modal).top)
+        assertEquals(emptyList<View>(), modal.descendants().filter { it.isLayoutRequested }.toList())
+    }
+
+    @Test
+    public fun testAutoResizesAnAutoHeightFrameToTheContentItsFirstLayoutsInsetsGive() {
+        // A square item, so its height follows the width left after the side inset handed once the frame is placed.
+        val modal = modal(
+            """"size": {"width": "90%", "height": "auto"}, "safe_area_insets": {"type": "auto"},
+               "size_relative_to": {"type": "window"}""",
+            itemSize = """"width": "100%", "height": "auto", "aspect_ratio": 1""",
+            insetsFirst = true
+        )
+
+        val item = item(modal)
+        assertEquals(5, item.left)
+        assertEquals(265, item.height)
+        assertEquals(Rect(15, 268, 285, 533), bounds(modal.frameView))
+        assertEquals(emptyList<View>(), modal.descendants().filter { it.isLayoutRequested }.toList())
+    }
+
+    @Test
+    public fun testAutoOnACentred90PercentModalHandsOnlyThePartOfTheTopInsetItCovers() {
+        val modal = modal(""""size": {"width": "100%", "height": "90%"}, "safe_area_insets": {"type": "auto"},
+            "size_relative_to": {"type": "window"}""")
+
+        assertEquals(Rect(0, 40, 300, 760), bounds(modal.frameView))
+        assertEquals("40 from the top, under a 50 inset", 10, item(modal).top)
     }
 
     @Test
@@ -290,7 +348,7 @@ public class ModalSafeAreaTest {
 
         assertEquals(0, modal.frameView.top)
         assertEquals(50, item(modal).top)
-        assertEquals(0, item(modal).left)
+        assertEquals(5, item(modal).left)
     }
 
     @Test

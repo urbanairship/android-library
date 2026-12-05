@@ -12,16 +12,19 @@ import com.urbanairship.android.layout.util.ResourceUtils
  *
  * @property sizeRelativeTo the region the placement's sizes, position and margin resolve in.
  * @property modes each edge's mode, with `auto` already decided from the placement's geometry.
- * @property isAuto whether [modes] came from `auto`, whose `cascade` edges also subtract the margin
- * from what they hand down.
+ * @property autoReached under `auto`, the edges the placement reaches by anchoring or filling an
+ * axis, which decide what it hands down before its frame is laid out; null otherwise.
  * @hide
  */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public data class PlacementSafeArea internal constructor(
     val sizeRelativeTo: SizeRelativeTo,
     val modes: SafeAreaInsets.Edges,
-    val isAuto: Boolean = false
+    internal val autoReached: ReachedEdges? = null
 ) {
+
+    /** True when the placement's `safe_area_insets` is `auto`. */
+    internal val isAuto: Boolean get() = autoReached != null
 
     /** True when the region is the whole window. */
     internal val isWindow: Boolean get() = sizeRelativeTo == SizeRelativeTo.WINDOW
@@ -39,23 +42,26 @@ public data class PlacementSafeArea internal constructor(
      *
      * `respect` and `ignore` hand nothing. `cascade` hands the part of the inset the region doesn't
      * already clear, `max(0, inset - regionOffset)`: the whole inset in the window region, nothing in
-     * the safe-area region. Under `auto` it also subtracts the margin, `max(0, inset - regionOffset - margin)`.
+     * the safe-area region.
+     *
+     * Under `auto` each `cascade` edge hands how far the laid-out frame reaches into its inset,
+     * `max(0, inset - frameDistance)`: a centred 99%-tall modal in an 844-pixel window with a
+     * 50-pixel status bar sits 4 pixels from the top and hands down 46. Before the frame is laid
+     * out, only the edges it reaches hand down, `max(0, inset - regionOffset - margin)`.
      *
      * @param received the safe-area insets the placement received.
-     * @param marginPx the placement's margin on each physical edge, in pixels; subtracted only under `auto`.
+     * @param marginPx the placement's margin on each physical edge, in pixels.
      * @param isRtl whether the placement lays out right-to-left, which decides the side of start and end.
+     * @param frameDistance the laid-out frame's distance from each physical edge of the region
+     * [received] is measured from, in pixels, or null before the frame is laid out; read only under
+     * `auto`. A frame past an edge hands that edge's whole inset, never more.
      * @return the insets on each physical edge.
      */
-    internal fun handed(received: Insets, marginPx: Insets, isRtl: Boolean): Insets {
+    internal fun handed(received: Insets, marginPx: Insets, isRtl: Boolean, frameDistance: Insets?): Insets {
         val cascaded = modes.cascadedOf(received, isRtl)
-        val region = regionOffset(received)
-        val margin = if (isAuto) marginPx else Insets.NONE
-        return Insets.of(
-            (cascaded.left - region.left - margin.left).coerceAtLeast(0),
-            (cascaded.top - region.top - margin.top).coerceAtLeast(0),
-            (cascaded.right - region.right - margin.right).coerceAtLeast(0),
-            (cascaded.bottom - region.bottom - margin.bottom).coerceAtLeast(0)
-        )
+        val reached = autoReached ?: return minus(cascaded, regionOffset(received))
+        if (frameDistance != null) return minus(cascaded, frameDistance)
+        return minus(reached.asCascade().cascadedOf(cascaded, isRtl), Insets.add(regionOffset(received), marginPx))
     }
 
     internal companion object {
@@ -67,10 +73,10 @@ public data class PlacementSafeArea internal constructor(
          * every edge and `false` respects them all. [sizeRelativeTo] defaults to the window for
          * `true` and to the safe area otherwise.
          *
-         * Under `auto`, an edge the placement reaches passes on and the others are respected. It
-         * reaches an edge it is anchored to, and both edges of an axis it fills: `100%` on that
-         * axis, no max below `100%`, and no aspect ratio. A centred `90%` card reaches none; a
-         * `100%`-wide banner at the top reaches the top, start and end.
+         * Under `auto` every edge passes on, and the frame is laid out as declared, except the free
+         * edges of an axis sized to its content (`auto`, not set by an aspect ratio), which are
+         * respected: padding there would grow the frame further into the inset. A centred `auto`
+         * height respects the top and bottom; pinned to the top, it passes on the top.
          *
          * @param ignoreSafeArea the placement's `ignore_safe_area`.
          * @param safeAreaInsets the placement's `safe_area_insets`, or null when absent.
@@ -90,7 +96,8 @@ public data class PlacementSafeArea internal constructor(
                 ?: if (ignoreSafeArea) SizeRelativeTo.WINDOW else SizeRelativeTo.SAFE_AREA
             return when (safeAreaInsets) {
                 is SafeAreaInsets.Edges -> PlacementSafeArea(region, safeAreaInsets)
-                SafeAreaInsets.Auto -> PlacementSafeArea(region, autoModes(size, position), isAuto = true)
+                SafeAreaInsets.Auto ->
+                    PlacementSafeArea(region, autoModes(size, position), reachedEdges(size, position))
                 null -> PlacementSafeArea(region, SafeAreaInsets.of(ignoreSafeArea))
             }
         }
@@ -115,15 +122,26 @@ public data class PlacementSafeArea internal constructor(
         }
 
         private fun autoModes(size: ConstrainedSize, position: Position?): SafeAreaInsets.Edges {
-            val reached = reachedEdges(size, position)
-            fun mode(reached: Boolean) = if (reached) SafeAreaMode.CASCADE else SafeAreaMode.RESPECT
+            fun mode(growsWithContent: Boolean, anchored: Boolean) =
+                if (growsWithContent && !anchored) SafeAreaMode.RESPECT else SafeAreaMode.CASCADE
+            val fitsRatio = size.aspectRatio != null && size.width.isAuto != size.height.isAuto
+            val autoHeight = size.height.isAuto && !fitsRatio
+            val autoWidth = size.width.isAuto && !fitsRatio
             return SafeAreaInsets.Edges(
-                top = mode(reached.top),
-                bottom = mode(reached.bottom),
-                start = mode(reached.start),
-                end = mode(reached.end)
+                top = mode(autoHeight, position?.vertical == VerticalPosition.TOP),
+                bottom = mode(autoHeight, position?.vertical == VerticalPosition.BOTTOM),
+                start = mode(autoWidth, position?.horizontal == HorizontalPosition.START),
+                end = mode(autoWidth, position?.horizontal == HorizontalPosition.END)
             )
         }
+
+        /** Returns [insets] less [less] on each edge, where a negative [less] counts as 0 so nothing grows past its inset. */
+        private fun minus(insets: Insets, less: Insets): Insets = Insets.of(
+            (insets.left - less.left.coerceAtLeast(0)).coerceAtLeast(0),
+            (insets.top - less.top.coerceAtLeast(0)).coerceAtLeast(0),
+            (insets.right - less.right.coerceAtLeast(0)).coerceAtLeast(0),
+            (insets.bottom - less.bottom.coerceAtLeast(0)).coerceAtLeast(0)
+        )
 
         private fun fills(
             dimension: Size.Dimension,
@@ -136,7 +154,14 @@ public data class PlacementSafeArea internal constructor(
 }
 
 /** Whether a placement reaches each logical edge of its region; see [PlacementSafeArea.reachedEdges]. */
-internal data class ReachedEdges(val top: Boolean, val bottom: Boolean, val start: Boolean, val end: Boolean)
+internal data class ReachedEdges(val top: Boolean, val bottom: Boolean, val start: Boolean, val end: Boolean) {
+
+    /** Returns `cascade` on each reached edge and `respect` on the others. */
+    fun asCascade(): SafeAreaInsets.Edges {
+        fun mode(reached: Boolean) = if (reached) SafeAreaMode.CASCADE else SafeAreaMode.RESPECT
+        return SafeAreaInsets.Edges(top = mode(top), bottom = mode(bottom), start = mode(start), end = mode(end))
+    }
+}
 
 /**
  * Returns the margin on each physical edge in pixels, with start and end placed by layout direction.

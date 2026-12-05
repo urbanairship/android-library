@@ -226,13 +226,15 @@ internal class ModalView(
      * @return the insets to dispatch to the scene.
      */
     internal fun applySafeArea(windowInsets: WindowInsetsCompat, fitsDecor: Boolean): WindowInsetsCompat {
+        receivedInsets = windowInsets
         val isRtl = layoutDirection == LAYOUT_DIRECTION_RTL
         val safeArea = modalSafeArea(
             windowInsets = windowInsets,
             safeArea = placement.safeArea,
             marginPx = placement.margin.toPhysicalPx(context, isRtl),
             isRtl = isRtl,
-            fitsDecor = fitsDecor
+            fitsDecor = fitsDecor,
+            frameDistance = frameDistance
         )
         updatePadding(
             left = safeArea.padding.left,
@@ -247,13 +249,33 @@ internal class ModalView(
         return safeArea.handed
     }
 
+    /** The insets [applySafeArea] last received, or null before any. */
+    private var receivedInsets: WindowInsetsCompat? = null
+
+    /** The frame's distance from each edge of this view, which spans the window, at its last layout; null before one. */
+    private var frameDistance: Insets? = null
+
+    /** The specs this view was last measured with, to measure it again mid-layout. */
+    private var measureSpecs = Pair(0, 0)
+
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
-        super.onLayout(changed, left, top, right, bottom)
-        keepFrameOutOfRespectedInsets(right - left, bottom - top)
+        layoutFrame(changed, left, top, right, bottom)
+        // Re-handed insets can resize an `auto` frame's content, and the relayout they request stops here unrun.
+        var passes = 0
+        while (trackFrameDistance(right - left, bottom - top) && modalFrame.isLayoutRequested && passes++ < 2) {
+            forceLayout()
+            measure(measureSpecs.first, measureSpecs.second)
+            layoutFrame(changed, left, top, right, bottom)
+        }
         // Lay the shade out over the full view, ignoring the system-bar padding, so it dims
         // edge-to-edge. ConstraintLayout still insets the modal frame within the padding.
         shadeView.layout(0, 0, right - left, bottom - top)
         if (!isPlacementSuperseded) environmentFrame.onLayout(right - left, bottom - top)
+    }
+
+    private fun layoutFrame(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        keepFrameOutOfRespectedInsets(right - left, bottom - top)
     }
 
     /**
@@ -278,7 +300,26 @@ internal class ModalView(
         modalFrame.layout(left, top, right, bottom)
     }
 
+    /**
+     * Records where the frame landed and, under `auto`, re-applies the insets when that moves, since
+     * what the scene is handed is how far the frame reaches into each inset.
+     *
+     * @param width this view's width.
+     * @param height this view's height.
+     * @return whether the insets were re-applied.
+     */
+    private fun trackFrameDistance(width: Int, height: Int): Boolean {
+        if (!placement.safeArea.isAuto) return false
+        val distance = Insets.of(modalFrame.left, modalFrame.top, width - modalFrame.right, height - modalFrame.bottom)
+        if (distance == frameDistance) return false
+        frameDistance = distance
+        val insets = receivedInsets ?: return false
+        ViewCompat.dispatchApplyWindowInsets(this, insets)
+        return true
+    }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        measureSpecs = Pair(widthMeasureSpec, heightMeasureSpec)
         environmentFrame.onMeasure(widthMeasureSpec, heightMeasureSpec)
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
@@ -437,6 +478,7 @@ internal data class ModalSafeArea(
  * @param marginPx the placement's margin on each physical edge, in pixels.
  * @param isRtl whether the modal view lays out right-to-left, which decides the side of start and end.
  * @param fitsDecor whether the decor already keeps the window inside the system bars, below API 28.
+ * @param frameDistance the frame's distance from each window edge at its last layout, or null before one.
  * @return the padding, the respected insets, the handed insets, and whether the view tracks the keyboard.
  */
 internal fun modalSafeArea(
@@ -444,7 +486,8 @@ internal fun modalSafeArea(
     safeArea: PlacementSafeArea,
     marginPx: Insets,
     isRtl: Boolean,
-    fitsDecor: Boolean
+    fitsDecor: Boolean,
+    frameDistance: Insets?
 ): ModalSafeArea {
     // adjustResize shrinks the window for the IME; ModalView follows the size change in onSizeChanged.
     if (fitsDecor) return ModalSafeArea(Insets.NONE, Insets.NONE, WindowInsetsCompat.CONSUMED, tracksKeyboard = false)
@@ -452,7 +495,7 @@ internal fun modalSafeArea(
     val insets = windowInsets.safeAreaInsets()
     val ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime())
     val region = safeArea.regionOffset(insets)
-    val handed = safeArea.handed(insets, marginPx, isRtl)
+    val handed = safeArea.handed(insets, marginPx, isRtl, frameDistance)
     return ModalSafeArea(
         padding = Insets.of(region.left, region.top, region.right, maxOf(region.bottom, ime.bottom)),
         respected = safeArea.modes.respectedOf(insets, isRtl),

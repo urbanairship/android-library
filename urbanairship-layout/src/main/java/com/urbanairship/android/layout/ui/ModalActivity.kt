@@ -4,6 +4,7 @@ package com.urbanairship.android.layout.ui
 import com.urbanairship.android.layout.util.ResourceUtils
 import com.urbanairship.android.layout.environment.EnvironmentFrame
 import android.content.res.Configuration
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
@@ -296,8 +297,12 @@ public class ModalActivity : AppCompatActivity() {
     private fun transparentSystemBars() {
         // These are both deprecated and do nothing on API 35+,
         // but we still want to set them for older API levels.
-        window.statusBarColor = android.R.color.transparent
-        window.navigationBarColor = android.R.color.transparent
+        window.statusBarColor = Color.TRANSPARENT
+        // Below API 29 nothing draws behind the navigation bar but the frame of a window-sized
+        // placement, so a transparent one is black under enableEdgeToEdge's dark icons; keep its scrim.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q || placement.safeArea.isWindow) {
+            window.navigationBarColor = Color.TRANSPARENT
+        }
     }
 
     public companion object {
