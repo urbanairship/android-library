@@ -200,6 +200,15 @@ public sealed class AutomationTrigger(
         override fun toJsonValue(): JsonValue = trigger.toJsonValue()
     }
 
+    /**
+     * Manual trigger
+     */
+    public class Manual(internal val trigger: ManualAutomationTrigger) :
+        AutomationTrigger(trigger.id, trigger.goal, ManualAutomationTrigger.TYPE) {
+
+        override fun toJsonValue(): JsonValue = trigger.toJsonValue()
+    }
+
     internal fun matchEvent(
         event: AutomationEvent,
         data: TriggerData,
@@ -208,6 +217,7 @@ public sealed class AutomationTrigger(
         val result = when(this) {
             is Compound -> trigger.matchEvent(event, data)
             is Event -> trigger.matchEvent(event, data)
+            is Manual -> trigger.matchEvent(event, data)
         }
 
         if (resetOnTrigger && result?.isTriggered == true) {
@@ -224,7 +234,7 @@ public sealed class AutomationTrigger(
     internal fun removeStaleChildData(data: TriggerData) {
         when(this) {
             is Compound -> trigger.removeStaleChildData(data)
-            is Event -> {}
+            is Event, is Manual -> {}
         }
     }
 
@@ -238,7 +248,12 @@ public sealed class AutomationTrigger(
             executionType: TriggerExecutionType
         ): AutomationTrigger {
 
-            val type = CompoundAutomationTriggerType.fromJson(value.requireMap().require(KEY_TYPE))
+            val typeJson = value.requireMap().require(KEY_TYPE)
+            if (typeJson.optString() == ManualAutomationTrigger.TYPE) {
+                return Manual(ManualAutomationTrigger.fromJson(value, executionType))
+            }
+
+            val type = CompoundAutomationTriggerType.fromJson(typeJson)
 
             return if (type != null) {
                 Compound(CompoundAutomationTrigger.fromJson(value, executionType))
@@ -265,11 +280,18 @@ public sealed class AutomationTrigger(
             )
         }
 
-        internal fun generateStableId(type: String, goal: Double, predicate: JsonPredicate? = null, executionType: TriggerExecutionType): String {
+        internal fun generateStableId(
+            type: String,
+            goal: Double,
+            predicate: JsonPredicate? = null,
+            executionType: TriggerExecutionType,
+            name: String? = null
+        ): String {
             val components = mutableListOf(type, goal.toString(), executionType.value)
             predicate?.let {
                 components.add(it.toJsonValue().toString(true))
             }
+            name?.let { components.add(it) }
 
             return components.joinToString(":").toSha256()
                 ?: throw RuntimeException("failed to generate sha256 hash")
@@ -347,6 +369,7 @@ public class EventAutomationTrigger internal constructor(
             is AutomationEvent.StateChanged -> {
                 stateTriggerMatch(event.state, data)
             }
+            is AutomationEvent.ManualTriggerIncrement -> null
             is AutomationEvent.Event -> {
                 if (event.triggerType != this.type) {
                     return null
@@ -418,6 +441,64 @@ public class EventAutomationTrigger internal constructor(
         KEY_TYPE to type,
         KEY_GOAL to goal,
         KEY_PREDICATE to predicate
+    ).toJsonValue()
+}
+
+/**
+ * Trigger counted by [InAppAutomation.incrementManualTrigger] calls with a matching [name].
+ */
+public class ManualAutomationTrigger internal constructor(
+    public val id: String,
+    public val name: String,
+    public val goal: Double
+) : JsonSerializable {
+
+    public constructor(name: String, goal: Double) : this(
+        id = UUID.randomUUID().toString(),
+        name = name,
+        goal = goal
+    )
+
+    internal companion object {
+        internal const val TYPE = "manual"
+
+        private const val KEY_ID = "id"
+        private const val KEY_TYPE = "type"
+        private const val KEY_NAME = "name"
+        private const val KEY_GOAL = "goal"
+
+        @Throws(JsonException::class)
+        fun fromJson(
+            value: JsonValue,
+            executionType: TriggerExecutionType
+        ): ManualAutomationTrigger {
+            val json = value.requireMap()
+            val name = json.requireField<String>(KEY_NAME)
+            val goal = json.requireField<Double>(KEY_GOAL)
+
+            return ManualAutomationTrigger(
+                id = json.optionalField(KEY_ID)
+                    ?: AutomationTrigger.generateStableId(TYPE, goal, null, executionType, name),
+                name = name,
+                goal = goal
+            )
+        }
+    }
+
+    internal fun matchEvent(event: AutomationEvent, data: TriggerData): MatchResult? {
+        if (event !is AutomationEvent.ManualTriggerIncrement || event.name != name) {
+            return null
+        }
+
+        data.incrementCount(event.value)
+        return MatchResult(id, data.count >= goal)
+    }
+
+    override fun toJsonValue(): JsonValue = jsonMapOf(
+        KEY_ID to id,
+        KEY_TYPE to TYPE,
+        KEY_NAME to name,
+        KEY_GOAL to goal
     ).toJsonValue()
 }
 

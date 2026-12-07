@@ -146,6 +146,71 @@ public class PreparedTriggerTest: BaseTestCase() {
     }
 
     @Test
+    public fun testManualTriggerCountsIncrementsWithItsName(): TestResult = runTest {
+        val trigger = ManualAutomationTrigger(name = "level-up", goal = 3.0)
+        val instance = makeTrigger(trigger = AutomationTrigger.Manual(trigger))
+        instance.activate()
+
+        assertNull(instance.process(AutomationEvent.ManualTriggerIncrement("other", 5.0)))
+        assertNull(instance.process(AutomationEvent.Event(EventAutomationTriggerType.APP_INIT)))
+
+        var result = instance.process(AutomationEvent.ManualTriggerIncrement("level-up", 2.0))
+        assertEquals(2.0, result?.triggerData?.count)
+        assertNull(result?.triggerResult)
+
+        result = instance.process(AutomationEvent.ManualTriggerIncrement("level-up", 1.0))
+        assertEquals(0.0, result?.triggerData?.count)
+        assertEquals(
+            DeferredTriggerContext(type = "manual", goal = 3.0, event = JsonValue.wrap("level-up")),
+            result?.triggerResult?.triggerInfo?.context
+        )
+    }
+
+    @Test
+    public fun testManualTriggerAsCompoundChild(): TestResult = runTest {
+        val json = JsonValue.parseString("""
+            {
+              "type": "or",
+              "goal": 1,
+              "children": [
+                { "trigger": { "type": "manual", "name": "level-up", "goal": 2 } }
+              ]
+            }
+        """)
+        val instance = makeTrigger(trigger = AutomationTrigger.fromJson(json, TriggerExecutionType.EXECUTION))
+        instance.activate()
+
+        assertNull(instance.process(AutomationEvent.ManualTriggerIncrement("level-up", 1.0))?.triggerResult)
+        assertNotNull(instance.process(AutomationEvent.ManualTriggerIncrement("level-up", 1.0))?.triggerResult)
+    }
+
+    @Test
+    public fun testManualTriggerJson(): TestResult = runTest {
+        val json = JsonValue.parseString("""
+            { "id": "manual-id", "type": "manual", "name": "level-up", "goal": 2 }
+        """)
+        val trigger = AutomationTrigger.fromJson(json, TriggerExecutionType.EXECUTION)
+
+        val manual = (trigger as AutomationTrigger.Manual).trigger
+        assertEquals("manual-id", manual.id)
+        assertEquals("level-up", manual.name)
+        assertEquals(2.0, manual.goal)
+        assertEquals("manual", trigger.type)
+        assertEquals(json, trigger.toJsonValue())
+    }
+
+    @Test
+    public fun testManualTriggerStableIdIncludesName(): TestResult = runTest {
+        fun parse(name: String) = AutomationTrigger.fromJson(
+            jsonMapOf("type" to "manual", "name" to name, "goal" to 1.0).toJsonValue(),
+            TriggerExecutionType.EXECUTION
+        )
+
+        assertEquals(parse("a").id, parse("a").id)
+        assertFalse(parse("a").id == parse("b").id)
+    }
+
+    @Test
     public fun testEventProcessingTypes(): TestResult = runTest {
         EventAutomationTriggerType.entries.forEach {
             val event = AutomationEvent.Event(it, JsonValue.NULL)

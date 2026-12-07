@@ -78,6 +78,11 @@ internal sealed class AutomationEvent {
         val state: TriggerableState
     ) : AutomationEvent()
 
+    internal data class ManualTriggerIncrement(
+        val name: String,
+        val value: Double
+    ) : AutomationEvent()
+
     internal val isStateEvent: Boolean
         get() = when(this) {
             is StateChanged -> true
@@ -88,6 +93,7 @@ internal sealed class AutomationEvent {
         get() = when(this) {
             is StateChanged -> null
             is Event -> this.data
+            is ManualTriggerIncrement -> JsonValue.wrap(this.name)
         }
 }
 
@@ -159,6 +165,20 @@ internal class AutomationEventFeed(
 
                 }
             }
+        }
+    }
+
+    /**
+     * Emits a [AutomationEvent.ManualTriggerIncrement] to the feed's subscribers.
+     *
+     * Dropped when nothing is subscribed yet, like every other feed event.
+     *
+     * @param name The manual trigger name to match.
+     * @param value The amount to add to each matching trigger's count.
+     */
+    internal fun incrementManualTrigger(name: String, value: Double) {
+        scope.launch {
+            stream.emit(AutomationEvent.ManualTriggerIncrement(name, value))
         }
     }
 

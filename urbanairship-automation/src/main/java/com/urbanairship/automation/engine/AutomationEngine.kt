@@ -68,6 +68,9 @@ internal interface AutomationEngineInterface {
 
     /** Reconciles the ledger against the current schedules: retention + compaction. */
     suspend fun reconcileLedger()
+
+    /** Adds [value] to the count of every manual trigger named [name]. */
+    fun incrementManualTrigger(name: String, value: Double)
 }
 
 /** @hide */
@@ -142,6 +145,10 @@ internal class AutomationEngine(
 
     override fun setExecutionPaused(paused: Boolean) {
         isExecutionPaused.update { paused }
+    }
+
+    override fun incrementManualTrigger(name: String, value: Double) {
+        eventsFeed.incrementManualTrigger(name, value)
     }
 
     override fun start() {

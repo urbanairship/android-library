@@ -94,6 +94,20 @@ internal constructor(
         engine.cancelSchedules(group)
     }
 
+    /**
+     * Adds [value] to the count of every manual trigger named [name], firing any that reach their goal.
+     *
+     * Increments made before in-app automation has started, or while it is disabled by the
+     * privacy manager, are not counted.
+     *
+     * @param name The manual trigger name.
+     * @param value The amount to add. Defaults to 1.
+     */
+    @JvmOverloads
+    public fun incrementManualTrigger(name: String, value: Double = 1.0) {
+        engine.incrementManualTrigger(name, value)
+    }
+
     internal suspend fun cancelSchedulesWith(type: AutomationSchedule.ScheduleType) {
         engine.cancelSchedulesWith(type)
     }

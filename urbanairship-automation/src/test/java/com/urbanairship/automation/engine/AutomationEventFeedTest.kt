@@ -204,6 +204,20 @@ public class AutomationEventFeedTest {
     }
 
     @Test
+    public fun testIncrementManualTrigger(): TestResult = runTest {
+        subject.attach()
+
+        subject.feed.test {
+            /// First attach events
+            skipItems(3)
+
+            subject.incrementManualTrigger("level-up", 2.0)
+            assertEquals(AutomationEvent.ManualTriggerIncrement("level-up", 2.0), awaitItem())
+            ensureAllEventsConsumed()
+        }
+    }
+
+    @Test
     public fun testNoEventsIfNotAttached(): TestResult = runTest {
         events.emit(AirshipEventFeed.Event.Screen("test-screen"))
         subject.feed.test {
