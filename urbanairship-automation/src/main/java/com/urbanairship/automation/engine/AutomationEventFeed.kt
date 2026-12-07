@@ -18,12 +18,14 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onSubscription
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -107,6 +109,7 @@ internal class AutomationEventFeed(
     private val scope = CoroutineScope(dispatcher + SupervisorJob())
 
     private val stream = MutableSharedFlow<AutomationEvent>()
+    private val manualTriggerIncrements = Channel<AutomationEvent>(Channel.UNLIMITED)
     private val appSessionState = MutableStateFlow(TriggerableState())
     private var subscription: Job? = null
     private var hasAttachedBefore = false
@@ -150,7 +153,9 @@ internal class AutomationEventFeed(
 
                 eventFeed.events.map {
                     it.toAutomationEvents
-                }
+                },
+
+                manualTriggerIncrements.receiveAsFlow().map { listOf(it) }
             ).collect { events ->
                 events?.forEach { event ->
                     stream.emit(event)
@@ -169,17 +174,15 @@ internal class AutomationEventFeed(
     }
 
     /**
-     * Emits a [AutomationEvent.ManualTriggerIncrement] to the feed's subscribers.
+     * Queues a [AutomationEvent.ManualTriggerIncrement] for the feed, in call order.
      *
-     * Dropped when nothing is subscribed yet, like every other feed event.
+     * Increments queued before [attach] are emitted once it runs.
      *
      * @param name The manual trigger name to match.
      * @param value The amount to add to each matching trigger's count.
      */
     internal fun incrementManualTrigger(name: String, value: Double) {
-        scope.launch {
-            stream.emit(AutomationEvent.ManualTriggerIncrement(name, value))
-        }
+        manualTriggerIncrements.trySend(AutomationEvent.ManualTriggerIncrement(name, value))
     }
 
     internal fun detach() {
