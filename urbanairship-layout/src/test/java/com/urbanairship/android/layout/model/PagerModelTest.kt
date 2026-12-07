@@ -2,6 +2,7 @@
 package com.urbanairship.android.layout.model
 
 import android.content.Context
+import android.os.Looper
 import com.urbanairship.Airship
 import com.urbanairship.Platform
 import com.urbanairship.android.layout.environment.LayoutEvent
@@ -45,6 +46,7 @@ import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -55,6 +57,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -590,6 +593,88 @@ public class PagerModelTest {
         coVerify(exactly = 0) {
             mockActionsRunner.run(mapOf("close_action" to JsonValue.wrap("value")), any())
         }
+    }
+
+    @Test
+    public fun testAutomatedActionWithFormSubmitStillNavigates(): TestResult = runTest {
+        assertAutomatedActionNavigatesPast("form_submit")
+    }
+
+    @Test
+    public fun testAutomatedActionWithFormValidateStillNavigates(): TestResult = runTest {
+        assertAutomatedActionNavigatesPast("form_validate")
+    }
+
+    private fun TestScope.assertAutomatedActionNavigatesPast(formBehavior: String) {
+        val action = AutomatedAction.from(
+            jsonMapOf(
+                "identifier" to "timer",
+                "delay" to 8,
+                "behaviors" to listOf("pager_next_or_first", formBehavior)
+            )
+        )
+        val model = PagerModel(
+            availablePages = listOf(listOf(action), EMPTY_AUTOMATED_ACTIONS).mapIndexed { index, actions ->
+                PagerModel.Item(mockk(relaxed = true), "page-$index", actions, EMPTY_ACCESSIBILITY_ACTIONS, emptyList(), null)
+            },
+            viewInfo = mockViewInfo,
+            pagerState = pagerState,
+            environment = mockEnv,
+            properties = ModelProperties(pagerPageId = null)
+        ).apply {
+            listener = mockViewListener
+        }
+
+        // The page's progress loop never idles, so step the scheduler instead of draining it.
+        model.onViewAttached(mockView)
+        runCurrent()
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(8))
+        runCurrent()
+
+        assertEquals(1, pagerState.changes.value.pageIndex)
+    }
+
+    @Test
+    public fun testAccessibilityActionWithFormSubmitStillNavigates(): TestResult = runTest {
+        val next = AccessibilityAction(
+            jsonMapOf(
+                "localized_content_description" to jsonMapOf("fallback" to "Next page"),
+                "button_click" to listOf("pager_next", "form_submit")
+            )
+        )
+        val model = pagerModelWithAccessibilityActions(listOf(next), emptyList())
+        val onActionPerformed = slot<(AccessibilityAction) -> Unit>()
+        every { mockView.setPageAccessibilityActions(any(), capture(onActionPerformed)) } returns Unit
+
+        model.onViewAttached(mockView)
+        advanceUntilIdle()
+        onActionPerformed.captured(next)
+        advanceUntilIdle()
+
+        assertEquals(1, pagerState.changes.value.pageIndex)
+    }
+
+    @Test
+    public fun testGestureWithFormSubmitStillNavigates(): TestResult = runTest {
+        every { mockViewInfo.isSwipeDisabled } returns true
+        every { mockViewInfo.gestures } returns listOf(
+            PagerGesture.Tap(
+                identifier = "any-tap",
+                reportingMetadata = null,
+                location = GestureLocation.ANY,
+                outcomes = listOf(
+                    Outcome.Form("submit", Outcome.Form.Command.SUBMIT),
+                    Outcome.PagerStepNavigation("next", Outcome.PagerStepNavigation.Direction.NEXT)
+                )
+            )
+        )
+        pagerModel.onViewAttached(mockView)
+        advanceUntilIdle()
+
+        assertTrue(pagerModel.onDirectionalKey(isRight = true, isRtl = false))
+        advanceUntilIdle()
+
+        assertEquals(1, pagerState.changes.value.pageIndex)
     }
 
     private fun pagerModelWithAccessibilityActions(
