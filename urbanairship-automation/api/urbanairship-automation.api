@@ -154,6 +154,11 @@ public final class com/urbanairship/automation/AutomationTrigger$Event : com/urb
 	public fun toJsonValue ()Lcom/urbanairship/json/JsonValue;
 }
 
+public final class com/urbanairship/automation/AutomationTrigger$Manual : com/urbanairship/automation/AutomationTrigger {
+	public fun <init> (Lcom/urbanairship/automation/ManualAutomationTrigger;)V
+	public fun toJsonValue ()Lcom/urbanairship/json/JsonValue;
+}
+
 public final class com/urbanairship/automation/CompoundAutomationTrigger : com/urbanairship/json/JsonSerializable {
 	public final fun getGoal ()D
 	public final fun getId ()Ljava/lang/String;
@@ -223,6 +228,9 @@ public final class com/urbanairship/automation/InAppAutomation {
 	public final fun getSchedulesForGroup (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun getStatus ()Lcom/urbanairship/automation/InAppAutomationRemoteDataStatus;
 	public final fun getStatusUpdates ()Lkotlinx/coroutines/flow/Flow;
+	public final fun incrementManualTrigger (Ljava/lang/String;)V
+	public final fun incrementManualTrigger (Ljava/lang/String;D)V
+	public static synthetic fun incrementManualTrigger$default (Lcom/urbanairship/automation/InAppAutomation;Ljava/lang/String;DILjava/lang/Object;)V
 	public final fun isPaused ()Z
 	public final fun setPaused (Z)V
 	public static final fun shared ()Lcom/urbanairship/automation/InAppAutomation;
@@ -244,6 +252,14 @@ public final class com/urbanairship/automation/InAppAutomationRemoteDataStatus :
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lcom/urbanairship/automation/InAppAutomationRemoteDataStatus;
 	public static fun values ()[Lcom/urbanairship/automation/InAppAutomationRemoteDataStatus;
+}
+
+public final class com/urbanairship/automation/ManualAutomationTrigger : com/urbanairship/json/JsonSerializable {
+	public fun <init> (Ljava/lang/String;D)V
+	public final fun getGoal ()D
+	public final fun getId ()Ljava/lang/String;
+	public final fun getName ()Ljava/lang/String;
+	public fun toJsonValue ()Lcom/urbanairship/json/JsonValue;
 }
 
 public final class com/urbanairship/embedded/AirshipEmbeddedObserver {

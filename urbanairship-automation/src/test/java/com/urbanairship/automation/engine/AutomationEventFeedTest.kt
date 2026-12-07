@@ -14,6 +14,7 @@ import io.mockk.mockk
 import junit.framework.TestCase.assertEquals
 import junit.framework.TestCase.assertNotNull
 import junit.framework.TestCase.assertNull
+import junit.framework.TestCase.assertTrue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -199,6 +200,33 @@ public class AutomationEventFeedTest {
             assertEquals(AutomationEvent.Event(EventAutomationTriggerType.CUSTOM_EVENT_COUNT, JsonValue.NULL, 1.0), awaitItem())
             assertEquals(AutomationEvent.Event(EventAutomationTriggerType.CUSTOM_EVENT_VALUE, JsonValue.NULL, 10.0), awaitItem())
 
+            ensureAllEventsConsumed()
+        }
+    }
+
+    @Test
+    public fun testIncrementManualTrigger(): TestResult = runTest {
+        subject.attach()
+
+        subject.feed.test {
+            /// First attach events
+            skipItems(3)
+
+            subject.incrementManualTrigger("level-up", 2.0)
+            subject.incrementManualTrigger("level-down", 1.0)
+            assertEquals(AutomationEvent.ManualTriggerIncrement("level-up", 2.0), awaitItem())
+            assertEquals(AutomationEvent.ManualTriggerIncrement("level-down", 1.0), awaitItem())
+            ensureAllEventsConsumed()
+        }
+    }
+
+    @Test
+    public fun testManualTriggerIncrementBeforeAttach(): TestResult = runTest {
+        subject.incrementManualTrigger("level-up", 1.0)
+
+        subject.feed.test {
+            val events = List(4) { awaitItem() }
+            assertTrue(events.contains(AutomationEvent.ManualTriggerIncrement("level-up", 1.0)))
             ensureAllEventsConsumed()
         }
     }

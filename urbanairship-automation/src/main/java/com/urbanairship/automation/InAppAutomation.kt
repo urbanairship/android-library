@@ -7,6 +7,7 @@ import com.urbanairship.preferences.PreferenceStore
 import com.urbanairship.preferences.SyncPrefKey
 import com.urbanairship.PrivacyManager
 import com.urbanairship.Airship
+import com.urbanairship.UALog
 import com.urbanairship.automation.engine.AutomationEngine
 import com.urbanairship.automation.remotedata.AutomationRemoteDataSubscriber
 import com.urbanairship.config.AirshipRuntimeConfig
@@ -92,6 +93,29 @@ internal constructor(
      */
     public suspend fun cancelSchedules(group: String) {
         engine.cancelSchedules(group)
+    }
+
+    /**
+     * Adds [value] to the count of every manual trigger named [name], firing any that reach their goal.
+     *
+     * Ignored when [value] is not a positive finite number or in-app automation is disabled by the
+     * privacy manager.
+     *
+     * @param name The manual trigger name.
+     * @param value The amount to add. Defaults to 1.
+     */
+    @JvmOverloads
+    public fun incrementManualTrigger(name: String, value: Double = 1.0) {
+        if (!value.isFinite() || value <= 0) {
+            UALog.w { "Ignoring manual trigger increment for $name with invalid value $value" }
+            return
+        }
+
+        if (!privacyManager.isEnabled(PrivacyManager.Feature.IN_APP_AUTOMATION)) {
+            return
+        }
+
+        engine.incrementManualTrigger(name, value)
     }
 
     internal suspend fun cancelSchedulesWith(type: AutomationSchedule.ScheduleType) {
