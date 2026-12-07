@@ -39,10 +39,11 @@ public class InAppAutomationTest {
     }
 
     @Test
-    public fun testIncrementManualTriggerIgnoresNonPositiveValues() {
+    public fun testIncrementManualTriggerIgnoresInvalidValues() {
         automation.incrementManualTrigger("level-up", 0.0)
         automation.incrementManualTrigger("level-up", -1.0)
         automation.incrementManualTrigger("level-up", Double.NaN)
+        automation.incrementManualTrigger("level-up", Double.POSITIVE_INFINITY)
 
         verify(exactly = 0) { engine.incrementManualTrigger(any(), any()) }
     }

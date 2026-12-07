@@ -98,7 +98,7 @@ internal constructor(
     /**
      * Adds [value] to the count of every manual trigger named [name], firing any that reach their goal.
      *
-     * Ignored when [value] is not a positive number or in-app automation is disabled by the
+     * Ignored when [value] is not a positive finite number or in-app automation is disabled by the
      * privacy manager.
      *
      * @param name The manual trigger name.
@@ -106,7 +106,7 @@ internal constructor(
      */
     @JvmOverloads
     public fun incrementManualTrigger(name: String, value: Double = 1.0) {
-        if (value.isNaN() || value <= 0) {
+        if (!value.isFinite() || value <= 0) {
             UALog.w { "Ignoring manual trigger increment for $name with invalid value $value" }
             return
         }
