@@ -211,6 +211,20 @@ public class PreparedTriggerTest: BaseTestCase() {
     }
 
     @Test
+    public fun testManualTriggerStableIdMatchesIos(): TestResult = runTest {
+        val json = jsonMapOf("type" to "manual", "name" to "level-up", "goal" to 2.0).toJsonValue()
+
+        assertEquals(
+            "ea5816b6b3a8a06f4e10cd02d918c0b077330532f7e960a3416a809030e01fa9",
+            AutomationTrigger.fromJson(json, TriggerExecutionType.EXECUTION).id
+        )
+        assertEquals(
+            "c5549b991a4c69e0d886c1c6239825e228b7e4411ec8bf51917e61bcc1e47d3b",
+            AutomationTrigger.fromJson(json, TriggerExecutionType.DELAY_CANCELLATION).id
+        )
+    }
+
+    @Test
     public fun testEventProcessingTypes(): TestResult = runTest {
         EventAutomationTriggerType.entries.forEach {
             val event = AutomationEvent.Event(it, JsonValue.NULL)
