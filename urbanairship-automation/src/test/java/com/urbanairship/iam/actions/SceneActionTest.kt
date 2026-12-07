@@ -199,6 +199,29 @@ public class SceneActionTest {
     }
 
     @Test
+    public fun testPerform_productIdFromArguments(): TestResult = runTest {
+        val scheduleJob = Job()
+        val action = SceneAction(
+            scheduler = { schedule: AutomationSchedule ->
+                assertEquals("custom_product", schedule.productId)
+                scheduleJob.complete()
+            },
+        )
+
+        val args = ActionArguments(
+            Action.Situation.MANUAL_INVOCATION,
+            ActionValue.wrap(
+                jsonMapOf(
+                    "dsl" to rawDeflateBase64(MINIMAL_LAYOUT_JSON),
+                    "product_id" to "custom_product",
+                )
+            ),
+        )
+        assertEquals(ActionResult.Status.COMPLETED, action.perform(args).status)
+        scheduleJob.join()
+    }
+
+    @Test
     public fun testPerform_invalidBase64ReturnsError() {
         val action = SceneAction(scheduler = { throw AssertionError("scheduler must not run") })
         val args = ActionArguments(
