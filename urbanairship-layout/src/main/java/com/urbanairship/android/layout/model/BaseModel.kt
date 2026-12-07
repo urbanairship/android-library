@@ -299,8 +299,9 @@ internal abstract class BaseModel<T : AndroidView, I : View, L : BaseModel.Liste
                 environment.eventHandler.broadcast(LayoutEvent.Finish(cancel = outcome.cancel))
             is HandlerOutcome.RunActions ->
                 runActions(outcome.actions, layoutState.reportingContext())
+            // Only ButtonModel submits forms; a layout must never crash the host app.
             is HandlerOutcome.FormAction ->
-                throw IllegalStateException("Models supporting FormAction Outcome requires correct implementation")
+                UALog.d { "Ignoring form ${outcome.command} outcome on a model that cannot submit a form" }
             is HandlerOutcome.AsyncViewReload ->
                 environment.eventHandler.broadcast(LayoutEvent.AsyncViewReload(outcome.identifier))
         }
