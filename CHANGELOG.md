@@ -4,6 +4,21 @@
 
 [All Releases](https://github.com/urbanairship/android-library/releases)
 
+## Version 21.3.0 - December 7, 2026
+
+Minor release that adds manual automation triggers and a callback for displayed in-app messages and Scenes, and fixes several issues.
+
+### Changes
+- Added manual automation triggers. Call `InAppAutomation.incrementManualTrigger(name)` to count toward a `manual` trigger's goal from your app's own code.
+- Added `InAppMessaging.messageDisplayedEvents`, which emits each time an in-app message or Scene becomes visible.
+- Improved D-pad and TalkBack support in Scenes and embedded views.
+- Fixed `disable_back_button` being ignored on modal Scenes since 20.2.0.
+- Fixed `uairship://run-actions` links dropping actions when an action value contained `=`.
+- Fixed `MessageView` showing a previous message's load error when it loads a new message.
+- Fixed the deprecated `Message.markUnread()` saving the message as read.
+- Fixed several Scene layout issues, including RTL layouts, auto-height pagers, stack images, and backgrounds drawn under borders.
+- Hardened against crashes due to disk I/O errors or a corrupted automation database.
+
 ## Version 21.2.0 - November 13, 2026
 
 Minor release that fixes several crashes and ANRs and improves D-pad and TalkBack support in Scenes.
