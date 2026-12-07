@@ -15,6 +15,7 @@ import com.urbanairship.iam.content.AirshipLayout
 import com.urbanairship.iam.content.InAppMessageDisplayContent
 import com.urbanairship.json.JsonException
 import com.urbanairship.json.JsonValue
+import com.urbanairship.json.optionalField
 import com.urbanairship.json.requireField
 import com.urbanairship.push.PushMessage
 import com.urbanairship.util.Clock
@@ -31,7 +32,8 @@ import java.util.UUID
  * and [Action.Situation.FOREGROUND_NOTIFICATION_ACTION_BUTTON].
  *
  * Accepted argument values: A JSON object containing a "scene" field: UTF-8 layout JSON that was
- * compressed with raw DEFLATE base64 string.
+ * compressed with raw DEFLATE base64 string, and an optional "product_id" field that defaults to
+ * "scene_page".
  *
  * Result value: `null`
  *
@@ -84,7 +86,7 @@ internal class SceneAction(
             data = AutomationSchedule.ScheduleData.InAppMessageData(message),
             priority = Int.MIN_VALUE,
             bypassHoldoutGroups = true,
-            productId = PRODUCT_ID,
+            productId = args.productId ?: DEFAULT_PRODUCT_ID,
             queue = QUEUE,
             created = clock.now(),
             sendMetadata = pushMessage?.metadata,
@@ -98,11 +100,13 @@ internal class SceneAction(
 
     private data class Arguments(
         val scene: AirshipLayout,
-        val reportingContext: JsonValue?
+        val reportingContext: JsonValue?,
+        val productId: String?
     ) {
         companion object {
             private const val KEY_DSL = "dsl"
             private const val KEY_REPORTING_CONTEXT = "reporting_context"
+            private const val KEY_PRODUCT_ID = "product_id"
 
             @Throws(JsonException::class)
             fun fromJson(value: JsonValue): Arguments {
@@ -116,13 +120,17 @@ internal class SceneAction(
                     ?: throw JsonException("Invalid scene payload")
 
                 val scene = AirshipLayout(JsonValue.parseString(sceneJson))
-                return Arguments(scene, map[KEY_REPORTING_CONTEXT])
+                return Arguments(
+                    scene = scene,
+                    reportingContext = map[KEY_REPORTING_CONTEXT],
+                    productId = map.optionalField(KEY_PRODUCT_ID)
+                )
             }
         }
     }
 
     public companion object {
-        private const val PRODUCT_ID = "scene_page"
+        private const val DEFAULT_PRODUCT_ID = "scene_page"
         // share the same queue as landing page
         private const val QUEUE = "landing_page"
 
